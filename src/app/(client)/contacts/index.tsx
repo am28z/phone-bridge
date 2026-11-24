@@ -9,11 +9,13 @@ import type { Contact } from '@/client/types';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
 import { C } from '@/ui/colors';
+import { Welcome } from '@/ui/Welcome';
 import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
 export default function ContactsScreen() {
   const t = useStrings();
+  const unpaired = useClient((s) => s.connection === 'unpaired' && !s.demo);
   const lang = useLanguage();
   const contacts = useClient((s) => s.contacts);
   const [query, setQuery] = useState('');
@@ -31,6 +33,8 @@ export default function ContactsScreen() {
     }
     return [...groups.entries()].map(([title, data]) => ({ title, data }));
   }, [contacts, query, lang]);
+
+  if (unpaired) return <Welcome />;
 
   return (
     <>

@@ -105,6 +105,16 @@ export const en = {
     cameraDenied: 'Allow camera access in Settings to scan the code.',
     openSettings: 'Open Settings',
   },
+  welcome: {
+    title: 'Your second line, on this iPhone',
+    body: 'Calls and texts from your Android phone ring and arrive here, end-to-end encrypted over Bluetooth. No server in between.',
+    step1: 'Install Phone Bridge on the Android phone that has the SIM.',
+    step2: 'Open it there and tap Show pairing code.',
+    step3: 'Scan the code with this iPhone.',
+    pair: 'Pair Android Phone',
+    demo: 'Try the Demo',
+    keepOpen: 'Keep Phone Bridge open in the background. If you swipe it away in the app switcher, calls can\'t ring until you open it again.',
+  },
   gateway: { title: 'Gateway' },
 };
 
@@ -216,6 +226,16 @@ export const fa: Strings = {
     paired: 'جفت شد',
     cameraDenied: 'برای اسکن کد، دسترسی دوربین را در تنظیمات بدهید.',
     openSettings: 'باز کردن تنظیمات',
+  },
+  welcome: {
+    title: 'خط دوم شما، روی همین آیفون',
+    body: 'تماس‌ها و پیامک‌های گوشی اندروید شما اینجا زنگ می‌خورند و می‌رسند؛ از طریق بلوتوث و با رمزنگاری سرتاسری. هیچ سروری این وسط نیست.',
+    step1: 'Phone Bridge را روی گوشی اندرویدی که سیم‌کارت دارد نصب کنید.',
+    step2: 'آنجا بازش کنید و «نمایش کد جفت‌سازی» را بزنید.',
+    step3: 'کد را با این آیفون اسکن کنید.',
+    pair: 'جفت کردن گوشی اندروید',
+    demo: 'امتحان حالت نمایشی',
+    keepOpen: 'Phone Bridge را در پس‌زمینه باز نگه دارید. اگر آن را از فهرست برنامه‌ها ببندید، تا دوباره بازش نکنید تماس‌ها زنگ نمی‌خورند.',
   },
   gateway: { title: 'دروازه' },
 };

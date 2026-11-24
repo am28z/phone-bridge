@@ -25,6 +25,7 @@ in-call tests (C1–C4) need one real phone call from the owner.
 | T3: Mixer paths | `call_forwarding_primary` (AP Rx -> CP Tx) and `call_forwarding_primary-mic` present | A Samsung-private injection path exists; trigger unknown |
 | Vendor HAL strings | SELinux blocks `shell` from reading `/vendor/lib*/libaudioproxy.so` | Trigger must come from open-source HAL research |
 | HAL dump | `dumpsys media.audio_flinger` prints `call forwarding: False` | The stock HAL has the call-forwarding mode from the Exynos reference HAL |
+| Probe `query` as shell | Outputs: type 1 (earpiece), type 2 (speaker); no type 18 (`TYPE_TELEPHONY`). `getParameters("call_forwarding")` returns an empty string outside a call | Confirms the in-call music path is unavailable; the Samsung flag must be probed during a call |
 
 ## Samsung call-forwarding mode (Exynos)
 
@@ -65,13 +66,24 @@ Probe during an answered call: query `call_forwarding`, set it to `true`, watch 
 
 ## In-call test plan (needs the owner)
 
-1. Start `adb logcat | grep -i -E "AudioPolicy|AudioFlinger|AudioRecord|abox|denied"`.
-2. During a call: `scrcpy --no-video --no-control --audio-source=voice-call-downlink --record=down.opus`
-   (repeat with `voice-call-uplink`, `voice-call`, `mic`). The remote voice in the file means
-   capture works.
-3. Run the uplink probe (`probe.dex`, a 1 kHz tone) with `tel-media`, `tel-voip` and `speaker`
-   modes, and ask the remote party which beeps they hear.
-4. `adb shell input keyevent KEYCODE_ENDCALL` to check call control.
+The probe in `tools/call-audio-probe` runs as the shell user through `app_process`, the same
+way the Phase 2 helper will. Build it once with `tools/call-audio-probe/build.sh`. Each step
+below takes about 10 seconds. Ask a friend to call the Note 10+, or call it from another phone,
+and answer on the Note 10+.
+
+1. In a second terminal, run `adb logcat | grep -i -E "call_forwarding|routed to|AudioRecord|abox|denied"`.
+2. Run `tools/call-audio-probe/run.sh rec-downlink`. Talk on the other phone. The file
+   `out/rec-downlink.wav` should contain the other phone's voice. The probe prints `(silence)`
+   when it captured nothing.
+3. Repeat with `rec-call`, `rec-uplink` and `rec-mic`.
+4. Run `run.sh fwd-on`, then `run.sh media`. Ask whether the other phone hears beeps. Then
+   run `run.sh rec-mic` and check whether it captured the other phone's voice. Always finish
+   with `run.sh fwd-off`.
+5. Run `run.sh speaker` with the speakerphone on, as the acoustic fallback.
+6. Hang up with `adb shell input keyevent KEYCODE_ENDCALL` to check call control.
+
+Send the printed output of each step (no recordings needed). That decides the Phase 2
+method for this phone.
 
 ## Sources
 

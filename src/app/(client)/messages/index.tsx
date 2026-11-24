@@ -12,6 +12,7 @@ import { useLanguage, useStrings } from '@/i18n';
 import { formatListDate } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
+import { Welcome } from '@/ui/Welcome';
 import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
@@ -19,6 +20,7 @@ type Filter = 'all' | 'unread' | 'known' | 'unknown';
 
 export default function MessagesScreen() {
   const t = useStrings();
+  const unpaired = useClient((s) => s.connection === 'unpaired' && !s.demo);
   const conversations = useClient(selectConversations);
   const lookup = useContactLookup();
   const [query, setQuery] = useState('');
@@ -39,6 +41,8 @@ export default function MessagesScreen() {
       );
     });
   }, [conversations, query, filter, lookup]);
+
+  if (unpaired) return <Welcome />;
 
   return (
     <>

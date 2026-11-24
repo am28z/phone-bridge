@@ -95,13 +95,22 @@ export const shouldAutoDemo = __DEV__ && !Device.isDevice;
 
 let subscribed = false;
 
-/** Subscribes to the native module once and mirrors its data into the store. */
-export function connectNative() {
-  if (!ClientNative || subscribed) return;
+/**
+ * Subscribes to the native module once and mirrors its data into the store. On the simulator,
+ * falls back to demo data only when no gateway is paired.
+ */
+export async function initClient(lang: 'en' | 'fa') {
+  if (subscribed) return;
   subscribed = true;
+  if (!ClientNative) {
+    if (shouldAutoDemo) startDemo(lang);
+    return;
+  }
   ClientNative.addListener('onState', () => void refreshFromNative());
   ClientNative.addListener('onChanged', () => void refreshFromNative());
-  void refreshFromNative();
+  const snap = await ClientNative.getSnapshot();
+  if (snap.connection === 'unpaired' && shouldAutoDemo) startDemo(lang);
+  else setState(fromSnapshot(snap));
 }
 
 async function refreshFromNative() {

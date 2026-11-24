@@ -42,6 +42,9 @@ final class BridgeClient {
       self.calls.onCommand = { [weak self] cmd in self?.queue.async { self?.handle(cmd) } }
       self.notifier.install()
       self.notifier.onReply = { [weak self] address, text in self?.queue.async { self?.sendSms(address: address, body: text, simSlot: nil) } }
+      #if DEBUG
+      self.devHost = UserDefaults.standard.string(forKey: "phonebridge.devHost")
+      #endif
       if self.store.pairing?.confirmed == true { self.connect() }
     }
   }
@@ -91,6 +94,7 @@ final class BridgeClient {
   /// Development: connect over TCP (e.g. "127.0.0.1" with `adb forward tcp:47800 tcp:47800`).
   func setDevHost(_ host: String?) {
     devHost = host
+    UserDefaults.standard.set(host, forKey: "phonebridge.devHost")
     if store.pairing != nil { disconnect(); connect() }
   }
 

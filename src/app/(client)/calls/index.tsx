@@ -13,11 +13,13 @@ import { useLanguage, useStrings } from '@/i18n';
 import { formatDuration, formatListDate } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
+import { Welcome } from '@/ui/Welcome';
 import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
 export default function CallsScreen() {
   const t = useStrings();
+  const unpaired = useClient((s) => s.connection === 'unpaired' && !s.demo);
   const callLog = useClient((s) => s.callLog);
   const lookup = useContactLookup();
   const [missedOnly, setMissedOnly] = useState(false);
@@ -29,6 +31,8 @@ export default function CallsScreen() {
         .sort((a, b) => b.timestamp - a.timestamp),
     [callLog, missedOnly],
   );
+
+  if (unpaired) return <Welcome />;
 
   return (
     <>
