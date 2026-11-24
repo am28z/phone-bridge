@@ -15,7 +15,8 @@ the gateway and the iOS build is the client.
 | iOS client UI (Calls, Messages, Contacts, Keypad, Settings) in English and Persian | Done, checked on the iOS 26 simulator |
 | Wire protocol (`packages/protocol`): pairing, X25519 handshake, AES-256-GCM, messages | Done, 37 Swift and 33 Kotlin tests |
 | Pairing, SMS receive and reply, contacts and call-log sync | Working end to end between the simulator and an Android emulator |
-| Bluetooth LE link (L2CAP), CallKit calls, call control | Built; needs the real phones to verify |
+| Bluetooth LE link (L2CAP) | Compiles on both sides; never run (simulators have no Bluetooth) |
+| CallKit calls and call control | Compiles; not run yet |
 | Two-way call audio (Phase 2) | Researched; see `docs/research/call-audio.md` |
 
 ## Layout
@@ -40,6 +41,9 @@ npx expo prebuild
 npx expo run:android
 npx expo run:ios
 ```
+
+Metro must run on port 8082 on this Mac, because another project uses 8081:
+`RCT_METRO_PORT=8082 npx expo start --dev-client --port 8082`.
 
 To run the apps on the Note 10+ and the iPhone, follow `docs/testing-on-devices.md`.
 

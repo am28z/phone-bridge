@@ -24,6 +24,8 @@ them, and checks each Phase 1 feature. It takes about 20 minutes the first time.
 	adb -s RF8N60SYT4E install -r android/app/build/outputs/apk/release/app-release.apk
 	```
 
+   The release APK is signed with the debug key, which is fine for your own phone. Google Play
+   needs a release keystore, kept out of git.
 3. Open **Phone Bridge** on the phone. Tap **Allow** under **Permissions** and accept each
    Android prompt.
 4. Under **Battery optimization**, tap **Open** and set Phone Bridge to **Unrestricted**.
@@ -74,6 +76,13 @@ the phones are connected.
 | Left-behind alert | Walk away with the iPhone until the link drops. | An "Android phone out of range" notification. |
 | Find my phone | **Settings › Ring Android Phone**. | The Note 10+ rings at full volume for 30 seconds. |
 | Hotspot | Toggle **Personal Hotspot**. | The Note 10+ shows a notification that opens its hotspot settings. |
+
+Test in this order, because the Bluetooth link and CallKit have not run on real hardware yet:
+pairing, then the **Connected** state in the tab bar accessory, then SMS, then calls. If a step
+fails, send the output of `adb -s RF8N60SYT4E logcat -s PhoneBridge`.
+
+On iOS, choose **Allow Full Access** when asked about contacts. With **Select Contacts**,
+contact sync stays off.
 
 Keep Phone Bridge running in the background on the iPhone. If you swipe it away in the app
 switcher, iOS does not relaunch it for Bluetooth events, so calls cannot ring until you open it

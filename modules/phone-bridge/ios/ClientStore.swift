@@ -92,7 +92,12 @@ final class ClientStore {
 
   func persist() { save(data, "data.json") }
 
-  var lastSmsTimestamp: Int64 { data.messages.map(\.timestamp).max() ?? 0 }
+  /// Sync cursor: the newest message the gateway's provider has confirmed. Provisional copies
+  /// are left out so a sync still returns the rows that will replace them.
+  var lastSmsTimestamp: Int64 {
+    let confirmed = data.messages.filter { !ClientStore.isProvisional($0) }.map(\.timestamp).max() ?? 0
+    return max(0, confirmed - 1)
+  }
   var lastCallTimestamp: Int64 { data.callLog.map(\.timestamp).max() ?? 0 }
 
   func upsert(_ sms: [StoredSms]) {
@@ -101,13 +106,26 @@ final class ClientStore {
       // The same SMS can arrive live (id from the receive time), as a local echo of a send
       // ("local-…" or a negative id), and later from a sync (the provider's row id). Keep one.
       let digits = ClientStore.numberKey(m.address)
-      for (id, other) in byId where id != m.id && other.direction == m.direction && other.body == m.body
-        && ClientStore.numberKey(other.address) == digits && abs(other.timestamp - m.timestamp) < 180_000 {
-        byId.removeValue(forKey: id)
+      // Only provisional copies collapse into a provider row; two real rows stay, even when
+      // identical (a code sent twice, "ok" twice).
+      if !ClientStore.isProvisional(m) {
+        // Each provider row replaces at most one provisional copy: the closest in time.
+        let match = byId.values
+          .filter { $0.id != m.id && ClientStore.isProvisional($0) && $0.direction == m.direction && $0.body == m.body
+            && ClientStore.numberKey($0.address) == digits && abs($0.timestamp - m.timestamp) < 180_000 }
+          .min { abs($0.timestamp - m.timestamp) < abs($1.timestamp - m.timestamp) }
+        if let match { byId.removeValue(forKey: match.id) }
       }
       byId[m.id] = m
     }
     data.messages = byId.values.sorted { $0.timestamp < $1.timestamp }
+  }
+
+  /// A local echo ("local-…"), a send result (negative id) or a live receive (id = timestamp,
+  /// 13 digits). Provider row ids are small positive numbers.
+  static func isProvisional(_ m: StoredSms) -> Bool {
+    if m.id.hasPrefix("local-") || m.id.hasPrefix("-") { return true }
+    return m.id.count >= 12
   }
 
   /// Last 10 digits of a phone number, or the raw sender ID for alphanumeric senders.
