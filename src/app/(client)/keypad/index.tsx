@@ -3,13 +3,17 @@ import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { bridge } from '@/client/bridge';
 import { toE164 } from '@/client/phone';
 import { useContactLookup } from '@/client/useContactName';
 import { useStrings } from '@/i18n';
 import { C } from '@/ui/colors';
+
+/** Height of the floating tab bar plus the gateway accessory above it (iOS 26). */
+const TAB_BAR_AND_ACCESSORY = 104;
 
 const KEYS: { digit: string; letters?: string }[] = [
   { digit: '1', letters: ' ' },
@@ -30,6 +34,7 @@ const KEYS: { digit: string; letters?: string }[] = [
 export default function KeypadScreen() {
   const t = useStrings();
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const lookup = useContactLookup();
   const [number, setNumber] = useState('');
   const size = Math.min(86, Math.round(width * 0.2));
@@ -56,10 +61,8 @@ export default function KeypadScreen() {
   };
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      scrollEnabled={false}
-      contentContainerStyle={styles.container}>
+    <View
+      style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom + TAB_BAR_AND_ACCESSORY + 12 }]}>
       <View style={styles.display}>
         <Pressable onLongPress={paste} delayLongPress={350}>
           <Text style={styles.number} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
@@ -102,7 +105,7 @@ export default function KeypadScreen() {
           ) : null}
         </View>
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -141,7 +144,7 @@ function Key({
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 24, direction: 'ltr' },
+  container: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', direction: 'ltr' },
   display: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, minHeight: 120 },
   number: { fontSize: 38, color: C.label, fontWeight: '400', letterSpacing: 1 },
   match: { fontSize: 17, color: C.secondaryLabel, marginTop: 6 },
