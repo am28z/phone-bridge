@@ -84,6 +84,12 @@ export const en = {
     unpair: 'Unpair',
     tryDemo: 'Try Demo',
     exitDemo: 'Exit Demo',
+    sounds: 'Sounds & Haptics',
+    ringtone: 'Ringtone',
+    ringtoneDefault: 'iPhone Ringtone',
+    messageSound: 'Message Sound',
+    soundsFooter:
+      'Calls use the ringtone and vibration you chose in the iPhone\'s Settings › Sounds & Haptics, and follow Silent mode and Focus like any other call.',
     background: 'Keep Phone Bridge running',
     backgroundFooter:
       'Calls ring on this iPhone only while Phone Bridge is running in the background. If you swipe it away in the app switcher, open it again to receive calls.',
@@ -190,6 +196,12 @@ export const fa: Strings = {
     unpair: 'لغو جفت‌سازی',
     tryDemo: 'امتحان حالت نمایشی',
     exitDemo: 'خروج از حالت نمایشی',
+    sounds: 'صداها و لرزش',
+    ringtone: 'زنگ تماس',
+    ringtoneDefault: 'زنگ آیفون',
+    messageSound: 'صدای پیام',
+    soundsFooter:
+      'تماس‌ها از زنگ و لرزشی استفاده می‌کنند که در تنظیمات آیفون › صداها و لرزش انتخاب کرده‌اید، و مثل هر تماس دیگری از حالت بی‌صدا و تمرکز پیروی می‌کنند.',
     background: 'Phone Bridge را باز نگه دارید',
     backgroundFooter:
       'تماس‌ها فقط وقتی روی این آیفون زنگ می‌خورند که Phone Bridge در پس‌زمینه باز باشد. اگر آن را از فهرست برنامه‌ها ببندید، برای دریافت تماس دوباره بازش کنید.',

@@ -1,6 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { useURL } from 'expo-linking';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -20,6 +21,8 @@ export default function PairScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [busy, setBusy] = useState(false);
   const handled = useRef(false);
+  // The QR code holds a phonebridge://pair link, so the iPhone Camera app can open it here too.
+  const openedWith = useURL();
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
@@ -45,6 +48,11 @@ export default function PairScreen() {
       Alert.alert(t.pair.invalid, String(e));
     }
   };
+
+  useEffect(() => {
+    if (openedWith?.startsWith(PREFIX)) void pair(openedWith);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openedWith]);
 
   return (
     <View style={styles.container}>

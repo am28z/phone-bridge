@@ -28,6 +28,8 @@ export interface Prefs {
   lowBatteryAlert: boolean;
   /** Write gateway contacts into the iPhone's Contacts. */
   syncContacts: boolean;
+  /** Play a sound for SMS notifications. */
+  messageSound: boolean;
 }
 
 let state: ClientState = {
@@ -37,7 +39,7 @@ let state: ClientState = {
   contacts: [],
   callLog: [],
   demo: false,
-  prefs: { leftBehindAlert: true, lowBatteryAlert: true, syncContacts: true },
+  prefs: { leftBehindAlert: true, lowBatteryAlert: true, syncContacts: true, messageSound: true },
 };
 
 const listeners = new Set<() => void>();

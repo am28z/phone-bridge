@@ -3,7 +3,7 @@ import { GlassView } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -47,17 +47,22 @@ export default function ThreadScreen() {
   }, [threadId, messages.length]);
 
   const items = useMemo(() => buildItems(messages), [messages]);
+  // A regular (not inverted) list: iOS 26 applies the keyboard's scroll edge effect to the
+  // wrong end of an inverted list and washes out the messages.
+  const list = useRef<FlatList<Item>>(null);
   const fade = scheme === 'dark' ? '0,0,0' : '255,255,255';
 
   return (
     <View style={styles.flex}>
       <KeyboardAvoidingView behavior="padding" style={styles.flex}>
         <FlatList
-          inverted
+          ref={list}
           data={items}
           keyExtractor={(i) => i.key}
           keyboardDismissMode="interactive"
-          contentContainerStyle={{ paddingTop: 8, paddingBottom: insets.top + HEADER_HEIGHT }}
+          contentContainerStyle={{ paddingTop: insets.top + HEADER_HEIGHT, paddingBottom: 8, flexGrow: 1, justifyContent: 'flex-end' }}
+          onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+          onLayout={() => list.current?.scrollToEnd({ animated: false })}
           renderItem={({ item }) => <ThreadItem item={item} />}
         />
         <Composer address={address} />
@@ -95,7 +100,7 @@ function buildItems(messages: Sms[]): Item[] {
     const groupEnd = !next || next.direction !== m.direction || next.timestamp - m.timestamp > GROUP_GAP_MS;
     out.push({ kind: 'sms', key: m.id, sms: m, groupEnd, showStatus: m.id === lastOutId });
   });
-  return out.reverse();
+  return out;
 }
 
 function ThreadItem({ item }: { item: Item }) {

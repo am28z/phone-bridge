@@ -1,0 +1,10 @@
+# Swift Package Manager
+swift/.build/
+swift/.swiftpm/
+swift/Package.resolved
+
+# Gradle
+kotlin/.gradle/
+kotlin/build/
+kotlin/.kotlin/
+kotlin/local.properties

@@ -15,6 +15,8 @@ import { setState, useClient } from '@/client/store';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
 
+import { ClientNative } from '../../modules/phone-bridge';
+
 /** Settings sheet, built from real SwiftUI Form controls. */
 export default function SettingsScreen() {
   const t = useStrings();
@@ -22,8 +24,11 @@ export default function SettingsScreen() {
   const scheme = useColorScheme();
   const { connection, gateway, demo, prefs } = useClient((s) => s);
   const sim = gateway?.sims[0];
-  const setPref = (key: keyof typeof prefs, value: boolean) =>
+  const setPref = (key: keyof typeof prefs, value: boolean) => {
     setState((s) => ({ prefs: { ...s.prefs, [key]: value } }));
+    const nativeKey = { leftBehindAlert: 'leftBehind', lowBatteryAlert: 'lowBattery', syncContacts: 'syncContacts', messageSound: 'smsSoundOff' }[key];
+    ClientNative?.setPref(nativeKey, key === 'messageSound' ? !value : value);
+  };
 
   return (
     <>
@@ -75,6 +80,17 @@ export default function SettingsScreen() {
               onIsOnChange={(on) => setPref('lowBatteryAlert', on)}
             />
           </Section>
+          <Section title={t.settings.sounds} footer={<Text>{t.settings.soundsFooter}</Text>}>
+            <LabeledContent label={t.settings.ringtone}>
+              <Text>{t.settings.ringtoneDefault}</Text>
+            </LabeledContent>
+            <Toggle
+              label={t.settings.messageSound}
+              systemImage="speaker.wave.2"
+              isOn={prefs.messageSound}
+              onIsOnChange={(on) => setPref('messageSound', on)}
+            />
+          </Section>
           <Section title={t.settings.contacts} footer={<Text>{t.settings.contactsFooter}</Text>}>
             <Toggle
               label={t.settings.syncContacts}
@@ -82,7 +98,11 @@ export default function SettingsScreen() {
               isOn={prefs.syncContacts}
               onIsOnChange={(on) => setPref('syncContacts', on)}
             />
-            <Button label={t.settings.removeContacts} role="destructive" onPress={() => {}} />
+            <Button
+              label={t.settings.removeContacts}
+              role="destructive"
+              onPress={() => void ClientNative?.removeSyncedContacts()}
+            />
           </Section>
           <Section title={t.settings.pairing} footer={<Text>{t.settings.backgroundFooter}</Text>}>
             {connection === 'unpaired' ? (
@@ -105,6 +125,19 @@ export default function SettingsScreen() {
               />
             )}
           </Section>
+          {__DEV__ ? (
+            <Section title="Developer">
+              <Button
+                label="Use test gateway over USB (127.0.0.1:47800)"
+                systemImage="cable.connector"
+                onPress={() => {
+                  if (demo) stopDemo();
+                  ClientNative?.setDevHost('127.0.0.1');
+                }}
+              />
+              <Button label="Use Bluetooth" systemImage="antenna.radiowaves.left.and.right" onPress={() => ClientNative?.setDevHost(null)} />
+            </Section>
+          ) : null}
         </Form>
       </Host>
     </>

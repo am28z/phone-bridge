@@ -38,7 +38,7 @@ export interface GatewayState {
   connected: boolean;
   linkKind?: string;
   paired: boolean;
-  pairingUri?: string;
+  pairing?: boolean;
   counts?: { sms: number; contacts: number; calls: number };
 }
 
@@ -54,6 +54,7 @@ interface GatewayModule {
   missingPermissions(): Promise<string[]>;
   requestPermissions(): Promise<string[]>;
   openBatterySettings(): void;
+  isIgnoringBatteryOptimizations(): boolean;
   addListener(event: 'onState', cb: (s: GatewayState) => void): EventSubscription;
   addListener(event: 'onLog', cb: (e: { line: string }) => void): EventSubscription;
 }
