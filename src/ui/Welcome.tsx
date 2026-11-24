@@ -6,6 +6,7 @@ import { startDemo } from '@/client/bridge';
 import { useLanguage, useStrings } from '@/i18n';
 
 import { C } from './colors';
+import { largeTitleListProps } from './rtl';
 
 /** First-run screen shown in place of the tabs' content until a gateway is paired. */
 export function Welcome() {
@@ -13,7 +14,10 @@ export function Welcome() {
   const lang = useLanguage();
   const steps = [t.welcome.step1, t.welcome.step2, t.welcome.step3];
   return (
-    <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.container}>
+    <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      style={largeTitleListProps().style}
+      contentContainerStyle={[styles.container, largeTitleListProps().contentContainerStyle]}>
       <View style={styles.icon}>
         <SymbolView name="iphone.radiowaves.left.and.right" size={44} tintColor={C.green} />
       </View>

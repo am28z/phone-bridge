@@ -106,6 +106,8 @@ export async function initClient(lang: 'en' | 'fa') {
     if (shouldAutoDemo) startDemo(lang);
     return;
   }
+  const prefs = ClientNative.getPrefs?.();
+  if (prefs) setState({ prefs });
   ClientNative.addListener('onState', () => void refreshFromNative());
   ClientNative.addListener('onChanged', () => void refreshFromNative());
   const snap = await ClientNative.getSnapshot();

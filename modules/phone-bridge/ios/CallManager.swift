@@ -82,6 +82,12 @@ final class CallManager: NSObject, CXProviderDelegate {
     if active, outgoing.contains(uuid) {
       provider.reportOutgoingCall(with: uuid, connectedAt: Date())
     }
+    // Answered on the Android phone itself: stop ringing here.
+    if active, !outgoing.contains(uuid), !answered.contains(uuid) {
+      provider.reportCall(with: uuid, endedAt: Date(), reason: .answeredElsewhere)
+      forget(uuid)
+      return
+    }
     if ended {
       let reason: CXCallEndedReason
       if answeredElsewhere { reason = .answeredElsewhere }

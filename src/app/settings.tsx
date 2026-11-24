@@ -119,7 +119,7 @@ export default function SettingsScreen() {
                 onPress={() =>
                   Alert.alert(t.settings.unpair, undefined, [
                     { text: t.common.cancel, style: 'cancel' },
-                    { text: t.settings.unpair, style: 'destructive', onPress: () => stopDemo() },
+                    { text: t.settings.unpair, style: 'destructive', onPress: () => ClientNative?.unpair() },
                   ])
                 }
               />

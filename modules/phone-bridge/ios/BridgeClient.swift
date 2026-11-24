@@ -62,7 +62,9 @@ final class BridgeClient {
     let wasConnected = connection == .connected
     connection = c
     emit?("state", stateDictionary())
-    if wasConnected && c != .connected && UserDefaults.standard.object(forKey: "phonebridge.leftBehind") as? Bool ?? true {
+    // Only an unexpected link loss with a paired gateway counts as "left behind".
+    if wasConnected && c == .disconnected && store.pairing?.confirmed == true
+      && UserDefaults.standard.object(forKey: "phonebridge.leftBehind") as? Bool ?? true {
       let fa = Locale.preferredLanguages.first?.hasPrefix("fa") == true
       notifier.postAlert(
         id: "left-behind",
@@ -76,6 +78,9 @@ final class BridgeClient {
 
   func pair(uri: String) throws {
     let payload = try PairingPayload.parse(uri)
+    // A new pairing starts from an empty store so the first sync is complete.
+    store.data = ClientStore.Snapshot()
+    store.persist()
     store.setPairing(.init(gatewayId: payload.gatewayId, gatewayName: payload.gatewayName,
                            gatewayStaticPublicKey: payload.gatewayStaticPublicKey, confirmed: false))
     pairingSecret = payload.pairingSecret
@@ -85,8 +90,8 @@ final class BridgeClient {
 
   func unpair() {
     send(.bye(Bye(reason: .unpaired)))
-    disconnect()
     store.reset()
+    disconnect()
     setConnection(.unpaired)
     emit?("changed", ["kinds": ["messages", "contacts", "callLog", "status"]])
   }
@@ -95,7 +100,12 @@ final class BridgeClient {
   func setDevHost(_ host: String?) {
     devHost = host
     UserDefaults.standard.set(host, forKey: "phonebridge.devHost")
-    if store.pairing != nil { disconnect(); connect() }
+    if store.pairing != nil {
+      // A deliberate switch is not a lost link: go straight to connecting.
+      connection = .connecting
+      disconnect()
+      connect()
+    }
   }
 
   // MARK: Link
@@ -233,7 +243,7 @@ final class BridgeClient {
       emit?("changed", ["kinds": ["messages"]])
       if sms.direction == "in" {
         notifier.postSms(threadId: sms.threadId, address: sms.address,
-                         senderName: contacts.name(for: sms.address), body: sms.body, messageId: sms.id)
+                         senderName: displayName(for: sms.address), body: sms.body, messageId: sms.id)
       }
     case .smsSendResult(let r):
       if let m = r.message { store.upsert([.init(m)]) }
@@ -280,6 +290,24 @@ final class BridgeClient {
   }
 
   private var pendingContacts: [ClientStore.StoredContact] = []
+
+  /// Name for a number: the iPhone's Contacts first, then the contacts synced from the gateway
+  /// (matched on the last 10 digits), then the number itself in international format.
+  private func displayName(for address: String) -> String? {
+    if let name = contacts.name(for: address) { return name }
+    let key = String(address.filter(\.isNumber).suffix(10))
+    if key.count == 10, let match = store.data.contacts.first(where: { c in
+      c.phones.contains { String(($0["number"] ?? "").filter(\.isNumber).suffix(10)) == key }
+    }) {
+      return match.displayName
+    }
+    let digits = address.filter(\.isNumber)
+    if digits.hasPrefix("09"), digits.count == 11 {
+      let d = Array(digits.dropFirst())
+      return "+98 \(String(d[0..<3])) \(String(d[3..<6])) \(String(d[6...]))"
+    }
+    return nil
+  }
 
   private func checkBattery(_ s: GatewayStatus) {
     let enabled = UserDefaults.standard.object(forKey: "phonebridge.lowBattery") as? Bool ?? true

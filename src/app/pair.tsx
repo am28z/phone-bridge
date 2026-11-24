@@ -1,8 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useURL } from 'expo-linking';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -15,6 +14,11 @@ import { ClientNative } from '../../modules/phone-bridge';
 
 const PREFIX = 'phonebridge://pair?';
 
+/** Percent-encodes a gateway name the way PROTOCOL.md requires (unreserved: A-Z a-z 0-9 - . _ ~). */
+function encodeName(name: string): string {
+  return encodeURIComponent(name).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
 /** Scans the QR code the Android gateway shows, or accepts a pasted pairing link. */
 export default function PairScreen() {
   const t = useStrings();
@@ -22,7 +26,12 @@ export default function PairScreen() {
   const [busy, setBusy] = useState(false);
   const handled = useRef(false);
   // The QR code holds a phonebridge://pair link, so the iPhone Camera app can open it here too.
-  const openedWith = useURL();
+  // Expo Router passes the link's query as route params.
+  const params = useLocalSearchParams<{ v?: string; id?: string; n?: string; k?: string; s?: string }>();
+  const openedWith =
+    params.id && params.k && params.s
+      ? `${PREFIX}v=${params.v ?? '1'}&id=${params.id}&n=${encodeName(params.n ?? '')}&k=${params.k}&s=${params.s}`
+      : null;
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain) void requestPermission();

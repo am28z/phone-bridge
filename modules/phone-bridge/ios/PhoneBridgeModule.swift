@@ -73,6 +73,17 @@ public class PhoneBridgeModule: Module {
       UserDefaults.standard.set(value, forKey: "phonebridge.\(key)")
     }
 
+    Function("getPrefs") { () -> [String: Bool] in
+      let d = UserDefaults.standard
+      func flag(_ key: String, _ fallback: Bool) -> Bool { d.object(forKey: "phonebridge.\(key)") as? Bool ?? fallback }
+      return [
+        "leftBehindAlert": flag("leftBehind", true),
+        "lowBatteryAlert": flag("lowBattery", true),
+        "syncContacts": flag("syncContacts", true),
+        "messageSound": !flag("smsSoundOff", false),
+      ]
+    }
+
     AsyncFunction("removeSyncedContacts") { () -> Int in
       self.client.contacts.removeAll()
     }

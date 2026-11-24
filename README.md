@@ -1,56 +1,52 @@
-# Welcome to your Expo app 👋
+# Phone Bridge
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Phone Bridge puts an Android phone's SIM line on an iPhone. The Android phone stays in a bag
+as a gateway. The iPhone rings for its calls through CallKit, shows its texts and one-time
+codes, and syncs its contacts and call history. The two phones talk over Bluetooth LE with
+end-to-end encryption and no server.
 
-## Get started
+One React Native codebase builds both apps. The platform picks the role: the Android build is
+the gateway and the iOS build is the client.
 
-1. Install dependencies
+## Status
 
-   ```bash
-   npm install
-   ```
+| Area | State |
+|---|---|
+| iOS client UI (Calls, Messages, Contacts, Keypad, Settings) in English and Persian | Done, checked on the iOS 26 simulator |
+| Wire protocol (`packages/protocol`): pairing, X25519 handshake, AES-256-GCM, messages | Done, 37 Swift and 33 Kotlin tests |
+| Pairing, SMS receive and reply, contacts and call-log sync | Working end to end between the simulator and an Android emulator |
+| Bluetooth LE link (L2CAP), CallKit calls, call control | Built; needs the real phones to verify |
+| Two-way call audio (Phase 2) | Researched; see `docs/research/call-audio.md` |
 
-2. Start the app
+## Layout
 
-   ```bash
-   npx expo start
-   ```
+- `src/`: the React Native app. `src/app/(client)` is the iPhone UI and `src/app/(gateway)`
+  the Android UI.
+- `modules/phone-bridge/`: native code. `ios/` is the Swift client (Core Bluetooth, CallKit,
+  Contacts, notifications). `android/` is the Kotlin gateway (foreground service, BLE,
+  telephony, SMS).
+- `packages/protocol/`: the protocol spec, shared test vectors, and the Swift and Kotlin
+  implementations.
+- `tools/call-audio-probe/`: a shell-user probe for testing call-audio paths on a phone.
+- `docs/`: decisions, permissions, installation options and research.
 
-In the output, you'll find options to open the app in a
+## Build
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Builds are local. The project uses no Expo account and no EAS.
 
 ```bash
-npm run reset-project
+npm install
+npx expo prebuild
+npx expo run:android
+npx expo run:ios
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+To run the apps on the Note 10+ and the iPhone, follow `docs/testing-on-devices.md`.
 
-### Other setup steps
+## Tests
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+```bash
+swift test --package-path packages/protocol/swift
+android/gradlew -p packages/protocol/kotlin test
+npx tsc --noEmit
+```

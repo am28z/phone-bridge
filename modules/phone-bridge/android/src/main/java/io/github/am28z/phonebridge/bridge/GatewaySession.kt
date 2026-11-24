@@ -92,7 +92,7 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
       session = result.session
       if (!core.isTrusted(result.clientStaticPublicKey)) core.trust(result.clientStaticPublicKey)
     } catch (e: HandshakeException) {
-      core.log("session: handshake rejected")
+      core.log("session: handshake rejected (${e.kind}, pairing open=${core.activePairingSecret() != null})")
       e.rejectPayload?.let { writeRaw(it) }
       throw e
     }
@@ -117,8 +117,10 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
       is Message.CallEnd -> core.calls.end()
       is Message.CallDtmf -> core.calls.dtmf(message.digits)
       is Message.CallDial -> {
+        val callId = "dial-${message.requestId}"
+        core.expectOutgoingCall(callId)
         val ok = core.calls.dial(message.number, message.simSlot)
-        send(Message.CallDialResult(message.requestId, ok, if (ok) "dial-${message.requestId}" else null,
+        send(Message.CallDialResult(message.requestId, ok, if (ok) callId else null,
           if (ok) null else ErrorInfo(1, "dial failed")))
       }
       is Message.HotspotSet -> setHotspot(message.enabled)

@@ -20,6 +20,8 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
   }
 
   private var currentCallId: String? = null
+  /** Call ID promised to the iPhone for a call it dialed; used when that call goes off-hook. */
+  @Volatile var pendingOutgoingId: String? = null
   private var lastState: String = TelephonyManager.EXTRA_STATE_IDLE
 
   private val receiver = object : BroadcastReceiver() {
@@ -38,7 +40,8 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
           listener.onRinging(id, number)
         }
         TelephonyManager.EXTRA_STATE_OFFHOOK -> {
-          val id = currentCallId ?: UUID.randomUUID().toString().also { currentCallId = it }
+          val id = currentCallId
+            ?: (pendingOutgoingId ?: UUID.randomUUID().toString()).also { currentCallId = it; pendingOutgoingId = null }
           if (lastState != TelephonyManager.EXTRA_STATE_OFFHOOK) listener.onOffHook(id)
         }
         TelephonyManager.EXTRA_STATE_IDLE -> {

@@ -26,6 +26,7 @@ interface ClientModule {
   syncAll(): void;
   requestPermissions(): Promise<{ notifications: boolean; contacts: boolean }>;
   setPref(key: string, value: boolean): void;
+  getPrefs?(): { leftBehindAlert: boolean; lowBatteryAlert: boolean; syncContacts: boolean; messageSound: boolean };
   removeSyncedContacts(): Promise<number>;
   addListener(event: 'onState', cb: (s: NativeSnapshot) => void): EventSubscription;
   addListener(event: 'onChanged', cb: (e: { kinds: string[] }) => void): EventSubscription;

@@ -30,7 +30,7 @@ export function GatewayAccessory() {
         </Text>
         {!inline ? (
           <Text style={styles.subtitle} numberOfLines={1}>
-            {[statusLabel(connection, t), demo ? t.status.demo : null, sim?.carrierName, gateway?.hotspotEnabled ? t.status.hotspotOn : null]
+            {[connection === 'unpaired' ? t.welcome.pair : statusLabel(connection, t), demo ? t.status.demo : null, sim?.carrierName, gateway?.hotspotEnabled ? t.status.hotspotOn : null]
               .filter(Boolean)
               .join(' · ')}
           </Text>

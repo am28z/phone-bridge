@@ -157,6 +157,11 @@ class GatewayCore private constructor(val context: Context) {
     notifyState()
   }
 
+  /** Remembers the call ID returned to the iPhone so later state changes use the same ID. */
+  fun expectOutgoingCall(callId: String) {
+    callMonitor?.pendingOutgoingId = callId
+  }
+
   fun onSessionReady() {
     notifyState()
     updateNotification()
