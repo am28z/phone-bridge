@@ -13,6 +13,7 @@ import { useLanguage, useStrings } from '@/i18n';
 import { formatDuration, formatListDate } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
+import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
 export default function CallsScreen() {
@@ -42,6 +43,7 @@ export default function CallsScreen() {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       <FlatList
+        {...largeTitleListProps()}
         contentInsetAdjustmentBehavior="automatic"
         data={data}
         keyExtractor={(c) => c.id}

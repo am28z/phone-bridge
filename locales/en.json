@@ -1,0 +1,6 @@
+{
+  "CFBundleDisplayName": "Phone Bridge",
+  "NSBluetoothAlwaysUsageDescription": "Phone Bridge connects to your Android phone over Bluetooth to receive its calls and messages.",
+  "NSContactsUsageDescription": "Phone Bridge adds your Android phone's contacts to this iPhone so calls and messages show names and photos.",
+  "NSCameraUsageDescription": "Phone Bridge uses the camera to scan the pairing code shown on your Android phone."
+}

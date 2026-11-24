@@ -9,6 +9,7 @@ import type { Contact } from '@/client/types';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
 import { C } from '@/ui/colors';
+import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
 export default function ContactsScreen() {
@@ -39,6 +40,7 @@ export default function ContactsScreen() {
         onCancelButtonPress={() => setQuery('')}
       />
       <SectionList
+        {...largeTitleListProps()}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         sections={sections}

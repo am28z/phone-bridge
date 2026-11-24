@@ -1,7 +1,7 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useEffect } from 'react';
 
-import { shouldAutoDemo, startDemo } from '@/client/bridge';
+import { connectNative, shouldAutoDemo, startDemo } from '@/client/bridge';
 import { getState, selectMissedCount, selectUnreadTotal, useClient } from '@/client/store';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
@@ -14,6 +14,7 @@ export default function ClientTabs() {
   const missed = useClient(selectMissedCount);
 
   useEffect(() => {
+    connectNative();
     if (shouldAutoDemo && getState().connection === 'unpaired') startDemo(lang);
   }, [lang]);
 

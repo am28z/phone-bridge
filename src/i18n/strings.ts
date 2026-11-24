@@ -88,6 +88,17 @@ export const en = {
     backgroundFooter:
       'Calls ring on this iPhone only while Phone Bridge is running in the background. If you swipe it away in the app switcher, open it again to receive calls.',
   },
+  pair: {
+    title: 'Pair Android Phone',
+    instructions: 'On the Android phone, open Phone Bridge and tap Pair iPhone. Point this camera at the code.',
+    paste: 'Paste Pairing Link',
+    pasteHint: 'Or paste the pairing link copied from the Android phone.',
+    invalid: 'This isn\'t a Phone Bridge pairing code.',
+    pairing: 'Pairing…',
+    paired: 'Paired',
+    cameraDenied: 'Allow camera access in Settings to scan the code.',
+    openSettings: 'Open Settings',
+  },
   gateway: { title: 'Gateway' },
 };
 
@@ -182,6 +193,17 @@ export const fa: Strings = {
     background: 'Phone Bridge را باز نگه دارید',
     backgroundFooter:
       'تماس‌ها فقط وقتی روی این آیفون زنگ می‌خورند که Phone Bridge در پس‌زمینه باز باشد. اگر آن را از فهرست برنامه‌ها ببندید، برای دریافت تماس دوباره بازش کنید.',
+  },
+  pair: {
+    title: 'جفت کردن گوشی اندروید',
+    instructions: 'روی گوشی اندروید، Phone Bridge را باز کنید و «جفت کردن آیفون» را بزنید. دوربین را روی کد بگیرید.',
+    paste: 'چسباندن لینک جفت‌سازی',
+    pasteHint: 'یا لینک جفت‌سازی را که از گوشی اندروید کپی کرده‌اید بچسبانید.',
+    invalid: 'این کد جفت‌سازی Phone Bridge نیست.',
+    pairing: 'در حال جفت‌سازی…',
+    paired: 'جفت شد',
+    cameraDenied: 'برای اسکن کد، دسترسی دوربین را در تنظیمات بدهید.',
+    openSettings: 'باز کردن تنظیمات',
   },
   gateway: { title: 'دروازه' },
 };

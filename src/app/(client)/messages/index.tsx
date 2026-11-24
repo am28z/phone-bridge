@@ -12,6 +12,7 @@ import { useLanguage, useStrings } from '@/i18n';
 import { formatListDate } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
+import { largeTitleListProps } from '@/ui/rtl';
 import { Row, Separator } from '@/ui/Row';
 
 type Filter = 'all' | 'unread' | 'known' | 'unknown';
@@ -77,6 +78,7 @@ export default function MessagesScreen() {
         />
       </Stack.Toolbar>
       <FlatList
+        {...largeTitleListProps()}
         contentInsetAdjustmentBehavior="automatic"
         keyboardDismissMode="on-drag"
         data={data}

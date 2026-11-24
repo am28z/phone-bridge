@@ -1,0 +1,19 @@
+{
+  "platforms": [
+    "apple",
+    "android"
+  ],
+  "apple": {
+    "modules": [
+      "PhoneBridgeModule"
+    ],
+    "appDelegateSubscribers": [
+      "PhoneBridgeAppDelegate"
+    ]
+  },
+  "android": {
+    "modules": [
+      "io.github.am28z.phonebridge.bridge.PhoneBridgeModule"
+    ]
+  }
+}

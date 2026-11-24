@@ -1,0 +1,8 @@
+{
+  "name": "phone-bridge",
+  "version": "0.1.0",
+  "description": "Native gateway (Android) and client (iOS) for Phone Bridge",
+  "main": "index.ts",
+  "license": "UNLICENSED",
+  "private": true
+}

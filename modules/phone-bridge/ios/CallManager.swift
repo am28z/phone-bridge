@@ -1,0 +1,172 @@
+import AVFoundation
+import CallKit
+import Foundation
+
+/// Bridges gateway calls to CallKit, so they ring on the lock screen, use the iPhone's own
+/// ringtone and contact names, and appear in the Phone app's Recents.
+final class CallManager: NSObject, CXProviderDelegate {
+  enum Command {
+    case answer(callId: String)
+    case reject(callId: String)
+    case end(callId: String)
+    case dial(number: String)
+    case dtmf(callId: String, digits: String)
+  }
+
+  private let provider: CXProvider
+  private let controller = CXCallController()
+  private let log: (String) -> Void
+  var onCommand: ((Command) -> Void)?
+
+  /// CallKit UUID <-> gateway call ID.
+  private var uuidByCallId: [String: UUID] = [:]
+  private var callIdByUuid: [UUID: String] = [:]
+  private var answered: Set<UUID> = []
+  private var outgoing: Set<UUID> = []
+  /// Outgoing calls waiting for the gateway's call ID, oldest first.
+  private var pendingDials: [UUID] = []
+
+  init(log: @escaping (String) -> Void) {
+    self.log = log
+    provider = CXProvider(configuration: CallManager.configuration())
+    super.init()
+    provider.setDelegate(self, queue: nil)
+  }
+
+  static func configuration() -> CXProviderConfiguration {
+    let config = CXProviderConfiguration()
+    config.supportsVideo = false
+    config.maximumCallGroups = 1
+    config.maximumCallsPerCallGroup = 1
+    config.supportedHandleTypes = [.phoneNumber]
+    config.includesCallsInRecents = true
+    if let tone = UserDefaults.standard.string(forKey: "phonebridge.ringtone"), !tone.isEmpty {
+      config.ringtoneSound = tone
+    }
+    return config
+  }
+
+  // MARK: Gateway -> CallKit
+
+  func reportIncoming(callId: String, number: String) {
+    let uuid = UUID()
+    uuidByCallId[callId] = uuid
+    callIdByUuid[uuid] = callId
+    let update = CXCallUpdate()
+    update.remoteHandle = CXHandle(type: .phoneNumber, value: number)
+    update.hasVideo = false
+    update.supportsDTMF = true
+    update.supportsHolding = false
+    update.supportsGrouping = false
+    update.supportsUngrouping = false
+    provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+      if let error { self?.log("callkit: report failed \(error.localizedDescription)") }
+    }
+  }
+
+  func dialResult(ok: Bool, callId: String?) {
+    guard !pendingDials.isEmpty else { return }
+    let uuid = pendingDials.removeFirst()
+    if ok, let callId {
+      uuidByCallId[callId] = uuid
+      callIdByUuid[uuid] = callId
+      provider.reportOutgoingCall(with: uuid, startedConnectingAt: Date())
+    } else {
+      provider.reportCall(with: uuid, endedAt: Date(), reason: .failed)
+      forget(uuid)
+    }
+  }
+
+  func stateChanged(callId: String, active: Bool, ended: Bool, remoteEnded: Bool, answeredElsewhere: Bool, declinedElsewhere: Bool) {
+    guard let uuid = uuidByCallId[callId] else { return }
+    if active, outgoing.contains(uuid) {
+      provider.reportOutgoingCall(with: uuid, connectedAt: Date())
+    }
+    if ended {
+      let reason: CXCallEndedReason
+      if answeredElsewhere { reason = .answeredElsewhere }
+      else if declinedElsewhere { reason = .declinedElsewhere }
+      else if !answered.contains(uuid) && !outgoing.contains(uuid) { reason = .unanswered }
+      else { reason = .remoteEnded }
+      provider.reportCall(with: uuid, endedAt: Date(), reason: reason)
+      forget(uuid)
+    }
+  }
+
+  /// Link lost: end every call so nothing keeps ringing.
+  func endAll() {
+    for uuid in callIdByUuid.keys { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
+    for uuid in pendingDials { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
+    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
+  }
+
+  // MARK: App -> CallKit
+
+  /// Starts an outgoing call through CallKit, so it shows the native call screen and Recents.
+  func startCall(number: String) {
+    let uuid = UUID()
+    let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .phoneNumber, value: number))
+    controller.request(CXTransaction(action: action)) { [weak self] error in
+      if let error { self?.log("callkit: start failed \(error.localizedDescription)") }
+    }
+  }
+
+  // MARK: CXProviderDelegate
+
+  func providerDidReset(_ provider: CXProvider) {
+    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+    outgoing.insert(action.callUUID)
+    pendingDials.append(action.callUUID)
+    onCommand?(.dial(number: action.handle.value))
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+    guard let callId = callIdByUuid[action.callUUID] else { action.fail(); return }
+    answered.insert(action.callUUID)
+    onCommand?(.answer(callId: callId))
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+    let uuid = action.callUUID
+    if let callId = callIdByUuid[uuid] {
+      if answered.contains(uuid) || outgoing.contains(uuid) {
+        onCommand?(.end(callId: callId))
+      } else {
+        onCommand?(.reject(callId: callId))
+      }
+    }
+    forget(uuid)
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXPlayDTMFCallAction) {
+    if let callId = callIdByUuid[action.callUUID] {
+      onCommand?(.dtmf(callId: callId, digits: action.digits))
+    }
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+    // Call audio arrives in Phase 2; mute is accepted so the system UI stays consistent.
+    action.fulfill()
+  }
+
+  func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+    action.fail()
+  }
+
+  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {}
+  func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {}
+
+  private func forget(_ uuid: UUID) {
+    if let callId = callIdByUuid.removeValue(forKey: uuid) { uuidByCallId.removeValue(forKey: callId) }
+    answered.remove(uuid)
+    outgoing.remove(uuid)
+    pendingDials.removeAll { $0 == uuid }
+  }
+}

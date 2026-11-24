@@ -24,6 +24,21 @@ in-call tests (C1–C4) need one real phone call from the owner.
 | T2: Audio policy | `Voice Call Mic` input; `Telephony Rx` input in `audio_policy_configuration_sec.xml`; no `Telephony Tx`, no `INCALL_MUSIC` | Capture is possible; the standard injection path is not |
 | T3: Mixer paths | `call_forwarding_primary` (AP Rx -> CP Tx) and `call_forwarding_primary-mic` present | A Samsung-private injection path exists; trigger unknown |
 | Vendor HAL strings | SELinux blocks `shell` from reading `/vendor/lib*/libaudioproxy.so` | Trigger must come from open-source HAL research |
+| HAL dump | `dumpsys media.audio_flinger` prints `call forwarding: False` | The stock HAL has the call-forwarding mode from the Exynos reference HAL |
+
+## Samsung call-forwarding mode (Exynos)
+
+In the open-source Exynos reference HAL, a CP call with `voice->call_forwarding == true` routes
+to `DEVICE_CALL_FWD`, which builds the mixer path `call_forwarding_primary` (phone playback to
+the call uplink) and `call_forwarding_primary-mic` (call downlink to the phone's capture
+stream). The public code only shows the query key `call_forwarding`; the setter is most likely
+`AudioManager.setParameters("call_forwarding=true")`. AudioFlinger requires only
+`MODIFY_AUDIO_SETTINGS` for that key. Samsung's own `com.samsung.android.mdecservice` ("Call &
+text on other devices") holds `MODIFY_AUDIO_ROUTING` and `MODIFY_PHONE_STATE`.
+
+Probe during an answered call: query `call_forwarding`, set it to `true`, watch logcat for
+`routed to call_forwarding_primary`, then record with `MIC` and play a tone with a normal
+`AudioTrack`. Always set it back to `false` afterwards.
 
 ## Phase 2 architecture
 

@@ -1,0 +1,17 @@
+diff --git a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
+index 12f2272..506479c 100644
+--- a/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
++++ b/node_modules/react-native-screens/ios/RNSScreenStackHeaderConfig.mm
+@@ -469,8 +469,11 @@ + (UINavigationBarAppearance *)buildAppearance:(UIViewController *)vc withConfig
+     appearance.titleTextAttributes = attrs;
+   }
+ 
++  // Phone Bridge patch: only override large title attributes when the screen styles the large
++  // title explicitly. The default keeps UIKit's Dynamic Type large title, and setting
++  // largeTitleTextAttributes from the theme color mirrors right-to-left large titles on iOS 26.
+   if (config.largeTitleFontFamily || config.largeTitleFontSize || config.largeTitleFontWeight ||
+-      config.largeTitleColor || config.titleColor) {
++      config.largeTitleColor) {
+     NSMutableDictionary *largeAttrs = [NSMutableDictionary new];
+ 
+     // Ignore changing header title color on visionOS

@@ -1,0 +1,6 @@
+{
+  "CFBundleDisplayName": "Phone Bridge",
+  "NSBluetoothAlwaysUsageDescription": "Phone Bridge از طریق بلوتوث به گوشی اندروید شما وصل می‌شود تا تماس‌ها و پیام‌هایش را دریافت کند.",
+  "NSContactsUsageDescription": "Phone Bridge مخاطبین گوشی اندروید را به این آیفون اضافه می‌کند تا تماس‌ها و پیام‌ها با نام و عکس نمایش داده شوند.",
+  "NSCameraUsageDescription": "Phone Bridge برای اسکن کد جفت‌سازی روی گوشی اندروید از دوربین استفاده می‌کند."
+}

@@ -11,7 +11,20 @@
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "io.github.am28z.phonebridge",
       "deploymentTarget": "26.0",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Phone Bridge connects to your Android phone over Bluetooth to receive its calls and messages.",
+        "NSContactsUsageDescription": "Phone Bridge adds your Android phone's contacts to this iPhone so calls and messages show names and photos.",
+        "NSCameraUsageDescription": "Phone Bridge uses the camera to scan the pairing code shown on your Android phone.",
+        "UIBackgroundModes": [
+          "bluetooth-central"
+        ],
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleAllowMixedLocalizations": true,
+        "NSUserActivityTypes": [
+          "INStartCallIntent"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -51,6 +64,14 @@
         {
           "android": {
             "minSdkVersion": 31
+          },
+          "ios": {
+            "extraPods": [
+              {
+                "name": "BridgeProtocol",
+                "path": "../packages/protocol/swift"
+              }
+            ]
           }
         }
       ],
@@ -63,6 +84,10 @@
     "platforms": [
       "ios",
       "android"
-    ]
+    ],
+    "locales": {
+      "en": "./locales/en.json",
+      "fa": "./locales/fa.json"
+    }
   }
 }

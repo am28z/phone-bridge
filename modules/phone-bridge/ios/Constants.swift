@@ -1,0 +1,32 @@
+import CoreBluetooth
+import Foundation
+
+enum BridgeUUIDs {
+  /// Must match BridgeUuids in the Android gateway.
+  static let service = CBUUID(string: "6B9E0001-5F3A-4D8C-9E21-7A4C2F1B3D50")
+  static let psm = CBUUID(string: "6B9E0002-5F3A-4D8C-9E21-7A4C2F1B3D50")
+  static let gatewayId = CBUUID(string: "6B9E0003-5F3A-4D8C-9E21-7A4C2F1B3D50")
+}
+
+enum BridgeDefaults {
+  static let centralRestoreId = "io.github.am28z.phonebridge.central"
+  /// Development transport port (see TcpLinkServer on Android).
+  static let devPort = 47800
+}
+
+/// Hex helpers for the 8-byte gateway ID carried in the pairing URI and the GATT characteristic.
+extension Data {
+  init?(hex: String) {
+    var bytes = [UInt8]()
+    var chars = Array(hex)
+    guard chars.count % 2 == 0 else { return nil }
+    while !chars.isEmpty {
+      guard let b = UInt8(String(chars.prefix(2)), radix: 16) else { return nil }
+      bytes.append(b)
+      chars.removeFirst(2)
+    }
+    self.init(bytes)
+  }
+
+  var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
