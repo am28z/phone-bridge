@@ -1,12 +1,11 @@
 import { Stack } from 'expo-router';
 
-import { useStrings } from '@/i18n';
+import { C } from '@/ui/colors';
 
 export default function Layout() {
-  const t = useStrings();
   return (
-    <Stack>
-      <Stack.Screen name="index" options={{ title: t.tabs.keypad, headerLargeTitle: true }} />
+    <Stack screenOptions={{ contentStyle: { backgroundColor: C.background } }}>
+      <Stack.Screen name="index" options={{ headerShown: false }} />
     </Stack>
   );
 }

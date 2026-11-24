@@ -18,6 +18,16 @@ export interface ClientState {
   callLog: CallLogEntry[];
   /** True while the app runs on demo data instead of a paired gateway. */
   demo: boolean;
+  prefs: Prefs;
+}
+
+export interface Prefs {
+  /** Alert when the link drops while the gateway was nearby (phone left behind). */
+  leftBehindAlert: boolean;
+  /** Alert when the gateway battery falls to 20%. */
+  lowBatteryAlert: boolean;
+  /** Write gateway contacts into the iPhone's Contacts. */
+  syncContacts: boolean;
 }
 
 let state: ClientState = {
@@ -27,6 +37,7 @@ let state: ClientState = {
   contacts: [],
   callLog: [],
   demo: false,
+  prefs: { leftBehindAlert: true, lowBatteryAlert: true, syncContacts: true },
 };
 
 const listeners = new Set<() => void>();

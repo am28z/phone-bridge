@@ -1,0 +1,71 @@
+# Call audio without root
+
+Status: research complete, device checks T1–T3 run on the Note 10+ (2026-11-24). The
+in-call tests (C1–C4) need one real phone call from the owner.
+
+## Summary
+
+- **Hearing the caller works without root.** A helper process started through Wireless
+  debugging runs as the `shell` user, and `shell` holds `CAPTURE_AUDIO_OUTPUT`. It can open
+  `VOICE_DOWNLINK` or `VOICE_CALL` during a call (scrcpy 3.2+ does the same).
+- **Sending the iPhone user's voice into the call depends on the phone.** The standard path
+  (in-call music to `TELEPHONY_TX`, or the Android 13 injection API) needs a `Telephony Tx`
+  route in the vendor audio policy. Most Snapdragon phones have it. The Note 10+ (Exynos
+  9825) does not, but it has a Samsung-private DSP path, `call_forwarding_primary`
+  ("AP Rx -> CP Tx"), whose trigger is still being researched.
+- **Fallbacks:** acoustic mode (speakerphone, the Android mic hears the iPhone audio) and
+  listen-only mode. Setup picks the best method with a test call, as iTell does.
+
+## Results on the Note 10+ (SM-N975F, universal9825, Android 12)
+
+| Check | Result | Meaning |
+|---|---|---|
+| T1: Shell permissions | `CAPTURE_AUDIO_OUTPUT`, `MODIFY_PHONE_STATE`, `MODIFY_AUDIO_SETTINGS`, `WRITE_SECURE_SETTINGS` granted | Shell route is open on this firmware |
+| T2: Audio policy | `Voice Call Mic` input; `Telephony Rx` input in `audio_policy_configuration_sec.xml`; no `Telephony Tx`, no `INCALL_MUSIC` | Capture is possible; the standard injection path is not |
+| T3: Mixer paths | `call_forwarding_primary` (AP Rx -> CP Tx) and `call_forwarding_primary-mic` present | A Samsung-private injection path exists; trigger unknown |
+| Vendor HAL strings | SELinux blocks `shell` from reading `/vendor/lib*/libaudioproxy.so` | Trigger must come from open-source HAL research |
+
+## Phase 2 architecture
+
+- **App** (gateway foreground service): BLE, crypto, Opus, ADB client (libadb-android under
+  Apache-2.0, or code adapted from Shizuku's Apache-2.0 `manager/adb`), InCallService.
+- **Helper**: `app_process` as `shell`, loaded from the app's own APK. It moves PCM only
+  (16 kHz mono, 20 ms frames) over an abstract `LocalSocket`, checks the peer uid, and on first
+  run grants the app `WRITE_SECURE_SETTINGS` and the `MANAGE_ONGOING_CALLS` app-op.
+- **Capture order**: `VOICE_DOWNLINK`, then `VOICE_CALL` (needs echo removal), then `MIC`
+  with speakerphone.
+- **Injection order**: Android 13 injection API, `AudioTrack` routed to `TYPE_TELEPHONY`,
+  Samsung call-forwarding path, acoustic, listen-only.
+- **Codec**: Opus VOIP, 16 kHz mono, 20 ms frames, 16–24 kbps, in-band FEC. Added latency
+  budget about 110–180 ms per direction.
+
+## Constraints
+
+- Wireless debugging needs Wi-Fi. It turns off when Wi-Fi drops or the network changes, and
+  on Android 11–12 it asks again for the network after every reboot. Keeping USB debugging
+  on keeps adbd (and the helper) alive when Wi-Fi drops.
+- Unused ADB keys expire after 7 days unless `adb_allowed_connection_time=0`.
+- A proposal to bind adbd only to `wlan0` (after CVE-2026-0073) would break self-connection
+  over loopback. Still under discussion as of July 2026.
+
+## In-call test plan (needs the owner)
+
+1. Start `adb logcat | grep -i -E "AudioPolicy|AudioFlinger|AudioRecord|abox|denied"`.
+2. During a call: `scrcpy --no-video --no-control --audio-source=voice-call-downlink --record=down.opus`
+   (repeat with `voice-call-uplink`, `voice-call`, `mic`). The remote voice in the file means
+   capture works.
+3. Run the uplink probe (`probe.dex`, a 1 kHz tone) with `tel-media`, `tel-voip` and `speaker`
+   modes, and ask the remote party which beeps they hear.
+4. `adb shell input keyevent KEYCODE_ENDCALL` to check call control.
+
+## Sources
+
+The full research notes, with links to AOSP, scrcpy and vendor configuration sources, are kept
+in the session record. Key references:
+
+- AOSP audio policy permission checks: `frameworks/av/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp`
+- Shell permissions: `frameworks/base/packages/Shell/AndroidManifest.xml`
+- In-call music routing: `frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp`
+- scrcpy voice-call capture: `server/src/main/java/com/genymobile/scrcpy/audio/AudioDirectCapture.java` (v3.2, PR #5870)
+- Wireless debugging protocol: `packages/modules/adb/docs/dev/adb_wifi.md`
+- Note 10+ mixer paths: LineageOS `android_device_samsung_d2s/configs/audio/mixer_paths.xml`
