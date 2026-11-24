@@ -25,11 +25,11 @@ export function GatewayAccessory() {
     <Pressable style={styles.container} onPress={() => router.push('/settings')}>
       <SymbolView name={linkSymbol(connection)} size={inline ? 15 : 17} tintColor={linkColor(connection)} />
       <View style={styles.text}>
-        <Text style={styles.title} numberOfLines={1}>
+        <Text style={styles.title} numberOfLines={1} maxFontSizeMultiplier={1.25}>
           {gateway?.deviceName ?? t.status.unpaired}
         </Text>
         {!inline ? (
-          <Text style={styles.subtitle} numberOfLines={1}>
+          <Text style={styles.subtitle} numberOfLines={1} maxFontSizeMultiplier={1.25}>
             {[connection === 'unpaired' ? t.welcome.pair : statusLabel(connection, t), demo ? t.status.demo : null, sim?.carrierName, gateway?.hotspotEnabled ? t.status.hotspotOn : null]
               .filter(Boolean)
               .join(' · ')}
@@ -48,7 +48,7 @@ function Meters({ gateway, lang }: { gateway: GatewayStatus; lang: 'en' | 'fa' }
       {sim ? (
         <SignalBars level={sim.signalLevel} />
       ) : null}
-      <Text style={styles.battery}>{formatNumber(gateway.batteryPercent, lang)}%</Text>
+      <Text style={styles.battery} maxFontSizeMultiplier={1.25}>{formatNumber(gateway.batteryPercent, lang)}%</Text>
       <SymbolView name={batterySymbol(gateway)} size={18} tintColor={gateway.batteryPercent <= 20 ? C.red : C.label} />
     </View>
   );

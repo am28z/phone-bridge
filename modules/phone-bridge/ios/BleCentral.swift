@@ -36,7 +36,18 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
   func start() {
     wantsConnection = true
     guard central.state == .poweredOn else { return }
-    if let p = peripheral, p.state == .connected || p.state == .connecting { return }
+    if let p = peripheral {
+      if p.state == .connected {
+        // Restored by iOS after a background relaunch: the GATT link survived, the L2CAP
+        // channel did not. Read the PSM again and reopen the channel.
+        if channel == nil {
+          p.delegate = self
+          p.discoverServices([BridgeUUIDs.service])
+        }
+        return
+      }
+      if p.state == .connecting { return }
+    }
     if let idString = UserDefaults.standard.string(forKey: Self.peripheralKey),
        let id = UUID(uuidString: idString),
        let known = central.retrievePeripherals(withIdentifiers: [id]).first {

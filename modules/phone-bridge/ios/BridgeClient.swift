@@ -19,12 +19,13 @@ final class BridgeClient {
   private var handshake: ClientHandshake?
   private var session: SecureSession?
   private var pairingSecret: Data?
-  private var nextRequestId: Int64 = 1
+  /// Starts at the current time so IDs stay unique across launches.
+  private var nextRequestId = Int64(Date().timeIntervalSince1970 * 1000)
   private var lowBatteryNotified = false
   private var devHost: String?
   private var reconnectWork: DispatchWorkItem?
 
-  lazy var calls = CallManager(log: { [weak self] in self?.log($0) })
+  lazy var calls = CallManager(queue: queue, log: { [weak self] in self?.log($0) })
   let notifier = Notifier()
   lazy var contacts = ContactsSync(log: { [weak self] in self?.log($0) })
 

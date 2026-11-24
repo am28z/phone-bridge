@@ -58,6 +58,14 @@ For end-to-end tests, the gateway also listens on TCP `127.0.0.1:47800` in debug
 `adb forward tcp:47800 tcp:47800`, the simulator client reaches an Android emulator or a phone
 over the same framed, encrypted protocol.
 
+## Checked on the simulator
+
+- Dynamic Type: at the accessibility-large text size, lists and large titles scale with the
+  system setting. The tab bar accessory caps its text at 1.25x because its height is fixed.
+- Contacts write-back: three gateway contacts were added next to the six sample contacts, a
+  second pairing added none, and **Remove Synced Contacts** removed only the three.
+- SMS de-duplication: a message received live and later returned by a sync appears once.
+
 ## Open questions
 
 - Communication Notifications (sender photo on SMS notifications) need the
@@ -65,3 +73,10 @@ over the same framed, encrypted protocol.
   free Personal Team can sign it. The app falls back to standard notifications without it.
 - Call control through the companion `InCallService` needs the `MANAGE_ONGOING_CALLS` app-op.
   The fallback uses `TelecomManager.acceptRingingCall` and `endCall`.
+- Background wake: once iOS terminates the app, the L2CAP channel closes and the gateway has
+  no GATT event to wake it with. A pending `connect()` to the known peripheral should relaunch
+  the app when the link comes back, but this needs a device test: lock the iPhone for 15
+  minutes, then call the Note 10+.
+- CallKit has not run yet (the simulator test would ring through the Mac speakers).
+- The Android gateway keeps its static key in plain `SharedPreferences`. Move it to the
+  Android Keystore before release.

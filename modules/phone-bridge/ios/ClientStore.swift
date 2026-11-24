@@ -96,9 +96,24 @@ final class ClientStore {
   var lastCallTimestamp: Int64 { data.callLog.map(\.timestamp).max() ?? 0 }
 
   func upsert(_ sms: [StoredSms]) {
-    var byId = Dictionary(uniqueKeysWithValues: data.messages.map { ($0.id, $0) })
-    for m in sms { byId[m.id] = m }
+    var byId = Dictionary(data.messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    for m in sms {
+      // The same SMS can arrive live (id from the receive time), as a local echo of a send
+      // ("local-…" or a negative id), and later from a sync (the provider's row id). Keep one.
+      let digits = ClientStore.numberKey(m.address)
+      for (id, other) in byId where id != m.id && other.direction == m.direction && other.body == m.body
+        && ClientStore.numberKey(other.address) == digits && abs(other.timestamp - m.timestamp) < 180_000 {
+        byId.removeValue(forKey: id)
+      }
+      byId[m.id] = m
+    }
     data.messages = byId.values.sorted { $0.timestamp < $1.timestamp }
+  }
+
+  /// Last 10 digits of a phone number, or the raw sender ID for alphanumeric senders.
+  static func numberKey(_ address: String) -> String {
+    let digits = address.filter(\.isNumber)
+    return digits.count >= 7 ? String(digits.suffix(10)) : address.lowercased()
   }
 
   func upsert(calls: [StoredCall]) {

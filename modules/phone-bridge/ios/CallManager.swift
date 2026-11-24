@@ -26,11 +26,25 @@ final class CallManager: NSObject, CXProviderDelegate {
   /// Outgoing calls waiting for the gateway's call ID, oldest first.
   private var pendingDials: [UUID] = []
 
-  init(log: @escaping (String) -> Void) {
+  /// Delegate callbacks run on the client queue, the same queue that reports gateway events,
+  /// so the call maps below are only touched from one queue.
+  init(queue: DispatchQueue, log: @escaping (String) -> Void) {
     self.log = log
     provider = CXProvider(configuration: CallManager.configuration())
     super.init()
-    provider.setDelegate(self, queue: nil)
+    provider.setDelegate(self, queue: queue)
+  }
+
+  /// CallKit matches iPhone contacts by number; send E.164 (default country Iran, +98).
+  static func e164(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    if trimmed.rangeOfCharacter(from: .letters) != nil { return trimmed }
+    var digits = trimmed.filter { $0.isNumber || $0 == "+" }
+    if digits.hasPrefix("00") { digits = "+" + digits.dropFirst(2) }
+    if digits.hasPrefix("+") { return digits }
+    if digits.hasPrefix("0"), digits.count >= 10 { return "+98" + digits.dropFirst() }
+    if digits.hasPrefix("98"), digits.count == 12 { return "+" + digits }
+    return digits
   }
 
   static func configuration() -> CXProviderConfiguration {
@@ -53,7 +67,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     uuidByCallId[callId] = uuid
     callIdByUuid[uuid] = callId
     let update = CXCallUpdate()
-    update.remoteHandle = CXHandle(type: .phoneNumber, value: number)
+    update.remoteHandle = CXHandle(type: .phoneNumber, value: CallManager.e164(number))
     update.hasVideo = false
     update.supportsDTMF = true
     update.supportsHolding = false
@@ -111,7 +125,7 @@ final class CallManager: NSObject, CXProviderDelegate {
   /// Starts an outgoing call through CallKit, so it shows the native call screen and Recents.
   func startCall(number: String) {
     let uuid = UUID()
-    let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .phoneNumber, value: number))
+    let action = CXStartCallAction(call: uuid, handle: CXHandle(type: .phoneNumber, value: CallManager.e164(number)))
     controller.request(CXTransaction(action: action)) { [weak self] error in
       if let error { self?.log("callkit: start failed \(error.localizedDescription)") }
     }
