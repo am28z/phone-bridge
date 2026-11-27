@@ -19,6 +19,12 @@ class PhoneBridgeModule : Module() {
 
     Events("onState", "onLog")
 
+    // The update or boot receiver can be skipped (for example by Samsung's sleeping-apps list).
+    // Opening the app is always allowed to start the service, so resume it here if it was on.
+    OnCreate {
+      runCatching { if (core.isEnabled()) GatewayService.start(context) }
+    }
+
     OnStartObserving {
       core.listener = { event, payload ->
         sendEvent(if (event == "state") "onState" else "onLog", payload)

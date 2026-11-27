@@ -39,6 +39,9 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
   private val writeLock = Any()
   /** Seals and writes on one thread: keeps envelope counters in order and off the main thread. */
   private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+  private val syncer = java.util.concurrent.Executors.newSingleThreadExecutor()
+  /** Contacts can be tens of thousands of rows; a separate thread keeps SMS and calls first. */
+  private val contactsSyncer = java.util.concurrent.Executors.newSingleThreadExecutor()
   /** True once the client's first envelope opened; the gateway sends nothing encrypted before that. */
   @Volatile var isReady = false
     private set
@@ -58,6 +61,8 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
       core.log("session: closed (${e.javaClass.simpleName})")
     } finally {
       isReady = false
+      syncer.shutdownNow()
+      contactsSyncer.shutdownNow()
       writer.shutdownNow()
       runCatching { link.close() }
     }
@@ -108,9 +113,10 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
         if (message.reason == ByeReason.unpaired) core.unpair()
         runCatching { link.close() }
       }
-      is Message.SmsSyncRequest -> syncSms(message.sinceMillis)
-      is Message.ContactsSyncRequest -> syncContacts()
-      is Message.CallLogSyncRequest -> syncCallLog(message.sinceMillis)
+      // Syncs read content providers and can take seconds; keep the reader free for calls.
+      is Message.SmsSyncRequest -> background { syncSms(message.sinceMillis) }
+      is Message.ContactsSyncRequest -> background(contactsSyncer) { syncContacts() }
+      is Message.CallLogSyncRequest -> background { syncCallLog(message.sinceMillis) }
       is Message.SmsSend -> sendSms(message.requestId, message.address, message.body, message.simSlot)
       is Message.CallAnswer -> core.calls.answer()
       is Message.CallReject -> core.calls.reject()
@@ -132,9 +138,10 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
   private fun syncSms(since: Long) {
     val rows = runCatching { core.sms.query(since) }.getOrElse { emptyList() }
     core.log("sync: sms ${rows.size}")
+    val slots = core.status.slotsBySubscription()
     val messages = rows.map { r ->
       Sms(r.id, r.threadId, r.address, r.body, r.timestampMillis,
-        if (r.outgoing) SmsDirection.outgoing else SmsDirection.incoming, r.read, core.status.subscriptionSlot(r.subscriptionId))
+        if (r.outgoing) SmsDirection.outgoing else SmsDirection.incoming, r.read, r.subscriptionId?.let { slots[it] })
     }
     batched(messages, SMS_BATCH) { chunk, last -> send(Message.SmsBatch(chunk, last)) }
   }
@@ -172,6 +179,15 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
     CallLogRepository.Kind.MISSED -> CallLogKind.missed
     CallLogRepository.Kind.REJECTED -> CallLogKind.rejected
     CallLogRepository.Kind.BLOCKED -> CallLogKind.blocked
+  }
+
+  private fun background(executor: java.util.concurrent.ExecutorService = syncer, block: () -> Unit) {
+    if (executor.isShutdown) return
+    executor.execute {
+      val started = System.currentTimeMillis()
+      runCatching(block).onFailure { core.log("sync: failed ${it.javaClass.simpleName}") }
+      core.log("sync: done in ${System.currentTimeMillis() - started} ms")
+    }
   }
 
   private fun <T> batched(items: List<T>, size: Int, emit: (List<T>, Boolean) -> Unit) {

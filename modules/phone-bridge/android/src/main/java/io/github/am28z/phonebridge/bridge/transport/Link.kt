@@ -24,4 +24,11 @@ object BridgeUuids {
   const val PSM = "6B9E0002-5F3A-4D8C-9E21-7A4C2F1B3D50"
   /** Read: 8-byte gateway ID, so the iPhone connects only to the gateway it paired with. */
   const val GATEWAY_ID = "6B9E0003-5F3A-4D8C-9E21-7A4C2F1B3D50"
+  /**
+   * Notify: one counter byte, sent when urgent data (a call, an SMS) is queued on the L2CAP
+   * channel. iOS wakes a suspended app for GATT notifications but not for L2CAP data.
+   */
+  const val WAKE = "6B9E0004-5F3A-4D8C-9E21-7A4C2F1B3D50"
+  /** Client Characteristic Configuration descriptor (Bluetooth SIG). */
+  const val CCCD = "00002902-0000-1000-8000-00805F9B34FB"
 }

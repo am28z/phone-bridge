@@ -167,6 +167,12 @@ class GatewayCore private constructor(val context: Context) {
     updateNotification()
   }
 
+  /** iOS does not wake a suspended app for L2CAP data; a GATT notification does. */
+  private fun wakeClients() {
+    // Let the session writer put the message on the channel first.
+    main.postDelayed({ servers.filterIsInstance<BleLinkServer>().forEach { it.wake() } }, 50)
+  }
+
   private inline fun broadcast(block: (GatewaySession) -> Unit) {
     sessions.filter { it.isReady }.forEach(block)
   }
@@ -188,22 +194,26 @@ class GatewayCore private constructor(val context: Context) {
     val threadId = sms.threadIdFor(address)
     val slot = status.subscriptionSlot(subscriptionId)
     broadcast { it.sendSmsReceived(address, body, timestamp, threadId, slot) }
+    wakeClients()
   }
 
   private val callListener = object : CallMonitor.Listener {
     override fun onRinging(callId: String, number: String) {
       log("call: ringing")
       broadcast { it.sendCallIncoming(callId, number) }
+      wakeClients()
     }
 
     override fun onOffHook(callId: String) {
       log("call: active")
       broadcast { it.sendCallState(callId, active = true) }
+      wakeClients()
     }
 
     override fun onIdle(callId: String) {
       log("call: ended")
       broadcast { it.sendCallState(callId, active = false) }
+      wakeClients()
     }
   }
 

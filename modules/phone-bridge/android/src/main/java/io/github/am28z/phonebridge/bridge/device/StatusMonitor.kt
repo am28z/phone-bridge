@@ -25,7 +25,18 @@ class StatusMonitor(private val context: Context) {
   }
 
   fun subscriptionSlot(subscriptionId: Int?): Int? =
-    subscriptionId?.let { id -> sims().firstOrNull { it.subscriptionId == id }?.slot }
+    subscriptionId?.let { slotsBySubscription()[it] }
+
+  /**
+   * Subscription ID to SIM slot. One binder call, no signal or network lookups, so callers
+   * that map thousands of rows (the SMS sync) call this once and reuse the map.
+   */
+  @SuppressLint("MissingPermission")
+  fun slotsBySubscription(): Map<Int, Int> {
+    val subs = context.getSystemService(SubscriptionManager::class.java)
+    val infos = runCatching { subs.activeSubscriptionInfoList }.getOrNull().orEmpty()
+    return infos.associate { it.subscriptionId to it.simSlotIndex }
+  }
 
   @SuppressLint("MissingPermission")
   private fun sims(): List<Sim> {
