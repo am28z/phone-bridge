@@ -60,6 +60,8 @@ interface ClientModule {
   setDataSources(source: ContactsSource, smsHistory: boolean, callHistory: boolean): void;
   setSaveToIphone(on: boolean): void;
   previewSaveToIphone(): Promise<number>;
+  /** Opens the system "New Contact" editor; resolves true when the contact was saved. */
+  createContact?(name: string, phones: { number: string; label: string }[]): Promise<boolean>;
   addListener(event: 'onState', cb: (s: NativeSnapshot) => void): EventSubscription;
   addListener(event: 'onChanged', cb: (e: { kinds: string[] }) => void): EventSubscription;
   addListener(event: 'onLog', cb: (e: { line: string }) => void): EventSubscription;

@@ -4,6 +4,11 @@ import { useColorScheme } from 'react-native';
 import { useStrings } from '@/i18n';
 import { C } from '@/ui/colors';
 
+if (__DEV__) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  require('@/dev/remote');
+}
+
 export default function RootLayout() {
   const scheme = useColorScheme();
   const t = useStrings();
@@ -26,8 +31,9 @@ export default function RootLayout() {
         />
         <Stack.Screen
           name="compose"
-          options={{ presentation: 'formSheet', headerShown: true, title: t.messages.newMessage }}
+          options={{ presentation: 'modal', headerShown: true, title: t.messages.newMessage }}
         />
+        <Stack.Screen name="contact" options={{ presentation: 'modal' }} />
         <Stack.Screen
           name="call"
           options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: 'fade' }}

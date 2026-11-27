@@ -95,6 +95,15 @@ public class PhoneBridgeModule: Module {
       }
     }
 
+    /// Opens the system "New Contact" editor filled in with a name and numbers. Resolves
+    /// true when the user saved the contact.
+    AsyncFunction("createContact") { (name: String, phones: [[String: String]], promise: Promise) in
+      ContactEditor.presentNew(name: name, phones: phones) { saved in
+        if saved { self.client.iphoneContacts.reload() }
+        promise.resolve(saved)
+      }
+    }.runOnQueue(.main)
+
     /// source: "android" | "iphone" | "both".
     Function("setDataSources") { (source: String, smsHistory: Bool, callHistory: Bool) in
       let s = ContactsSource(rawValue: source) ?? .both

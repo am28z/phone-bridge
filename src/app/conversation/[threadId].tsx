@@ -10,7 +10,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   useColorScheme,
   View,
 } from 'react-native';
@@ -25,6 +24,7 @@ import { useLanguage, useStrings } from '@/i18n';
 import { formatThreadStamp } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
+import { Composer } from '@/ui/Composer';
 
 const GROUP_GAP_MS = 60 * 60_000;
 const HEADER_HEIGHT = 112;
@@ -65,7 +65,11 @@ export default function ThreadScreen() {
           onLayout={() => list.current?.scrollToEnd({ animated: false })}
           renderItem={({ item }) => <ThreadItem item={item} />}
         />
-        <Composer address={address} />
+        <Composer
+          onSend={(text) => {
+            bridge.sendSms(address, text, getState().gateway?.sims[0]?.slot);
+          }}
+        />
       </KeyboardAvoidingView>
       <View
         pointerEvents="box-none"
@@ -154,43 +158,6 @@ function Bubble({ sms, groupEnd, showStatus }: { sms: Sms; groupEnd: boolean; sh
   );
 }
 
-function Composer({ address }: { address: string }) {
-  const t = useStrings();
-  const insets = useSafeAreaInsets();
-  const [text, setText] = useState('');
-  const canSend = text.trim().length > 0;
-  const send = () => {
-    if (!canSend) return;
-    const simSlot = getState().gateway?.sims[0]?.slot;
-    bridge.sendSms(address, text.trim(), simSlot);
-    setText('');
-  };
-  return (
-    <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <GlassView style={styles.plus} isInteractive>
-        <SymbolView name="plus" size={18} weight="medium" tintColor={C.label} />
-      </GlassView>
-      <GlassView style={styles.field}>
-        <TextInput
-          style={styles.input}
-          value={text}
-          onChangeText={setText}
-          placeholder={t.messages.inputPlaceholder}
-          placeholderTextColor={C.tertiaryLabel}
-          multiline
-        />
-        {canSend ? (
-          <Pressable onPress={send} accessibilityLabel={t.messages.send} hitSlop={8}>
-            <SymbolView name="arrow.up.circle.fill" size={30} tintColor={C.green} />
-          </Pressable>
-        ) : (
-          <SymbolView name="mic" size={18} tintColor={C.tertiaryLabel} style={{ marginEnd: 8, marginBottom: 7 }} />
-        )}
-      </GlassView>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   header: {
@@ -234,16 +201,4 @@ const styles = StyleSheet.create({
   },
   otpText: { fontSize: 13, fontWeight: '600', color: C.blue },
   status: { fontSize: 11, color: C.secondaryLabel, marginTop: 3, fontWeight: '500' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 14, paddingTop: 6 },
-  plus: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  field: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    minHeight: 38,
-    borderRadius: 19,
-    paddingStart: 14,
-    paddingEnd: 4,
-  },
-  input: { flex: 1, fontSize: 17, color: C.label, paddingTop: 9, paddingBottom: 9, maxHeight: 140, textAlign: 'left' },
 });

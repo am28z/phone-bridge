@@ -1,16 +1,16 @@
 import * as Haptics from 'expo-haptics';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
-import { ActionSheetIOS, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { bridge } from '@/client/bridge';
-import { formatPhone, ltr } from '@/client/phone';
-import { useClient } from '@/client/store';
+import { formatPhone, ltr, toE164 } from '@/client/phone';
+import { getState, useClient } from '@/client/store';
 import type { CallLogEntry } from '@/client/types';
 import { useContactLookup } from '@/client/useContactName';
 import { useLanguage, useStrings } from '@/i18n';
-import { formatDuration, formatListDate } from '@/i18n/format';
+import { formatListDate } from '@/i18n/format';
 import { Avatar } from '@/ui/Avatar';
 import { C } from '@/ui/colors';
 import { Welcome } from '@/ui/Welcome';
@@ -63,26 +63,16 @@ function CallRow({ entry, name }: { entry: CallLogEntry; name: string | null }) 
   const lang = useLanguage();
   const missed = entry.kind === 'missed';
   const number = ltr(formatPhone(entry.number));
-  const kindLabel = t.calls[entry.kind];
-  const detail = entry.durationSec > 0 ? `${kindLabel} · ${formatDuration(entry.durationSec, lang)}` : kindLabel;
 
   const callBack = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     bridge.dial(entry.number, entry.simSlot);
   };
 
+  // Like the Phone app: the info button opens the caller's card.
   const showInfo = () => {
-    ActionSheetIOS.showActionSheetWithOptions(
-      {
-        title: name ?? number,
-        message: `${number}\n${detail}`,
-        options: [t.common.call, t.common.message, t.common.cancel],
-        cancelButtonIndex: 2,
-      },
-      (i) => {
-        if (i === 0) callBack();
-      },
-    );
+    const contact = getState().contacts.find((c) => c.phones.some((p) => toE164(p.number) === toE164(entry.number)));
+    router.push({ pathname: '/contact', params: contact ? { id: contact.id } : { number: entry.number } });
   };
 
   return (
@@ -108,7 +98,7 @@ function CallRow({ entry, name }: { entry: CallLogEntry; name: string | null }) 
             <SymbolView name="info.circle" size={22} tintColor={C.blue} />
           </Pressable>
         </View>
-        <Separator />
+        <Separator trailing={16} />
       </View>
     </Row>
   );

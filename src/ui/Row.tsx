@@ -22,12 +22,15 @@ export function Row({ children, onPress, onLongPress, style }: Props) {
   );
 }
 
-/** Hairline separator inset from the leading edge, like UITableView. */
-export function Separator({ inset = 0 }: { inset?: number }) {
-  return <View style={[styles.separator, { marginStart: inset }]} />;
+/**
+ * List separator as in iOS 27: one point thick, inset from the leading edge by `inset` and
+ * from the trailing edge by `trailing` (system lists stop 16 points before the edge).
+ */
+export function Separator({ inset = 0, trailing = 0 }: { inset?: number; trailing?: number }) {
+  return <View style={[styles.separator, { marginStart: inset, marginEnd: trailing }]} />;
 }
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: C.separator },
+  separator: { height: 1, backgroundColor: C.listSeparator },
 });

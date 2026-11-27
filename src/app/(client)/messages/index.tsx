@@ -122,7 +122,7 @@ function ConversationRow({ conversation, name }: { conversation: Conversation; n
             {conversation.lastMessage.body}
           </Text>
         </View>
-        <Separator />
+        <Separator trailing={16} />
       </View>
     </Row>
   );
@@ -132,7 +132,8 @@ const styles = StyleSheet.create({
   dotGutter: { width: 26, alignItems: 'center' },
   dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.blue },
   body: { flex: 1, marginStart: 12, alignSelf: 'stretch', justifyContent: 'space-between' },
-  content: { paddingTop: 11, paddingBottom: 12, paddingEnd: 16, minHeight: 76 },
+  // iOS 27 Messages rows are 93 points tall whatever the preview length; the name stays put.
+  content: { paddingTop: 12, paddingBottom: 12, paddingEnd: 16, minHeight: 92 },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flex: 1, fontSize: 17, fontWeight: '600', color: C.label, textAlign: 'left' },
   date: { fontSize: 15, color: C.secondaryLabel },
