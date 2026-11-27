@@ -94,6 +94,7 @@ public final class Probe {
         if (mode.startsWith("rec-")) fakeAppState();
         switch (mode) {
             case "query": query(); break;
+            case "codecs": codecs(); break;
             case "fwd-on": setParam("call_forwarding=true"); query(); break;
             case "fwd-off": setParam("call_forwarding=false"); query(); break;
             case "tel-media": play(AudioAttributes.USAGE_MEDIA, true); break;
@@ -108,6 +109,20 @@ public final class Probe {
         }
         // Binder threads keep app_process alive after main returns.
         System.exit(0);
+    }
+
+    /** Lists Opus encoders and decoders with their supported sample rates. */
+    private static void codecs() {
+        for (android.media.MediaCodecInfo info : new android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).getCodecInfos()) {
+            for (String type : info.getSupportedTypes()) {
+                if (!type.equalsIgnoreCase("audio/opus")) continue;
+                android.media.MediaCodecInfo.AudioCapabilities a = info.getCapabilitiesForType(type).getAudioCapabilities();
+                StringBuilder rates = new StringBuilder();
+                if (a != null && a.getSupportedSampleRates() != null) for (int r : a.getSupportedSampleRates()) rates.append(r).append(' ');
+                System.out.println((info.isEncoder() ? "encoder " : "decoder ") + info.getName()
+                        + " rates=" + rates + " bitrate=" + (a == null ? "?" : a.getBitrateRange()));
+            }
+        }
     }
 
     private static void query() throws Exception {

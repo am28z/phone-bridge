@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    // The audio helper runs through app_process and is never referenced from app code.
+    consumerProguardFiles 'proguard-rules.pro'
   }
   sourceSets {
     // Single source of truth for the wire protocol lives in packages/protocol.

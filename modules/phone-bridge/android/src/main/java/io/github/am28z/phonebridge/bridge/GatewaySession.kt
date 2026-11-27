@@ -36,6 +36,8 @@ import io.github.am28z.phonebridge.protocol.SmsDirection
 class GatewaySession(private val core: GatewayCore, private val link: Link) {
   private val reader = FrameReader()
   private var session: SecureSession? = null
+  /** The control session's keys, once the client has confirmed it; used to bind audio. */
+  val secureSession: SecureSession? get() = if (isReady) session else null
   private val writeLock = Any()
   /** Seals and writes on one thread: keeps envelope counters in order and off the main thread. */
   private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()

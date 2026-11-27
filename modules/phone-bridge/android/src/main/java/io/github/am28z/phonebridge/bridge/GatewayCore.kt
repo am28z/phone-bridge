@@ -50,6 +50,10 @@ class GatewayCore private constructor(val context: Context) {
   val hotspot = HotspotController(context) { on -> broadcast { it.sendHotspotState(on) }; notifyState() }
 
   private val servers = mutableListOf<LinkServer>()
+  val helper = io.github.am28z.phonebridge.bridge.audio.HelperServer(context, ::log)
+  private val audio = io.github.am28z.phonebridge.bridge.audio.AudioRelay(
+    helper, { sessions.mapNotNull { it.secureSession } }, ::log,
+  )
   private val sessions = CopyOnWriteArrayList<GatewaySession>()
   private var callMonitor: CallMonitor? = null
   @Volatile private var pairingSecret: ByteArray? = null
@@ -123,7 +127,9 @@ class GatewayCore private constructor(val context: Context) {
   fun startLink() {
     if (servers.isNotEmpty()) return
     val ble = BleLinkServer(context, gatewayIdBytes, ::log)
+    ble.onAudioLink = { link -> audio.serve(link) }
     servers += ble
+    helper.start()
     runCatching { ble.start(::onLink) }.onFailure { log("ble: start failed ${it.javaClass.simpleName}") }
     if (isDebuggable()) {
       val tcp = TcpLinkServer(TcpLinkServer.DEFAULT_PORT, ::log)
@@ -141,6 +147,8 @@ class GatewayCore private constructor(val context: Context) {
     sessions.forEach { it.close("shutdown") }
     servers.forEach { it.stop() }
     servers.clear()
+    audio.stop()
+    helper.stop()
     callMonitor?.stop()
     callMonitor = null
     hotspot.stop()
@@ -208,12 +216,14 @@ class GatewayCore private constructor(val context: Context) {
       log("call: active")
       broadcast { it.sendCallState(callId, active = true) }
       wakeClients()
+      audio.setCallActive(true)
     }
 
     override fun onIdle(callId: String) {
       log("call: ended")
       broadcast { it.sendCallState(callId, active = false) }
       wakeClients()
+      audio.setCallActive(false)
     }
   }
 
@@ -226,6 +236,7 @@ class GatewayCore private constructor(val context: Context) {
     "linkKind" to sessions.firstOrNull { it.isReady }?.linkKind,
     "paired" to isPaired(),
     "pairing" to (pairingSecret != null),
+    "audioHelper" to helper.isConnected,
   )
 
   fun statusLine(): String {
