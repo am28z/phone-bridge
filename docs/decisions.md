@@ -58,6 +58,43 @@ For end-to-end tests, the gateway also listens on TCP `127.0.0.1:47800` in debug
 `adb forward tcp:47800 tcp:47800`, the simulator client reaches an Android emulator or a phone
 over the same framed, encrypted protocol.
 
+## Matching iOS 27
+
+The reference is the system apps on the iOS 27.0 simulator (the newest runtime Xcode has;
+the owner's iPhone runs 27.2). It has Messages, Contacts and Settings, but no Phone app, so
+the call list, keypad and in-call screen still follow iOS 26 until the owner sends
+screenshots. iOS has no Persian localization: the right-to-left reference is the Arabic one.
+
+The reference screenshots (`system-*.png`) and the app's own screens next to them
+(`app-*.png`) are in `docs/reference/ios27/`.
+
+Measured on the reference and applied in the app:
+
+- List separators are 1 point thick and stop 16 points before the trailing edge. Their
+  colour is #EDEDED on white and #38383A on black (`C.listSeparator`).
+- The default avatar is a vertical gradient, #B5CDE6 to #8895C6 in light mode and #69667A to
+  #40375C in dark mode.
+- Messages rows are 93 points tall whatever the preview length, with a 45-point avatar.
+- Contacts rows are 65 points tall with a 45-point avatar and a semibold name. Section
+  headers are 40 points tall with an underline. The A to Z strip sits on the trailing edge.
+- New Message is a page sheet: the close button on the trailing side, the "To:" capsule,
+  the service caption, and the message field 18 points above the keyboard.
+- `KeyboardAvoidingView` comes out short inside a page sheet on iOS 27, because the sheet
+  does not start at the top of the screen. `useKeyboardHeight` pads by the keyboard height.
+
+The contact card (`src/app/contact.tsx`) is a replica of the iOS 27 card, not
+`CNContactViewController`. The system card always shows its own call and message buttons,
+also with `allowsActions = false`, and they use the iPhone's cellular line and the Messages
+app. The replica sends both through the gateway. Saving a contact uses the system "New
+Contact" editor.
+
+The "+" and audio buttons of the Messages field are left out: the gateway sends plain SMS,
+so they would do nothing.
+
+To drive the app on a simulator without touching it, development builds expose `__pb`
+(`src/dev/remote.ts`) to a JavaScript debugger: `__pb.go('/settings')` opens a screen and
+`__pb.set({...})` changes the store.
+
 ## Checked on the simulator
 
 - Dynamic Type: at the accessibility-large text size, lists and large titles scale with the
