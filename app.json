@@ -10,6 +10,7 @@
     "ios": {
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "io.github.am28z.phonebridge",
+      "appleTeamId": "4UKVU7CZ85",
       "deploymentTarget": "26.0",
       "supportsTablet": false,
       "infoPlist": {
@@ -17,7 +18,8 @@
         "NSContactsUsageDescription": "Phone Bridge adds your Android phone's contacts to this iPhone so calls and messages show names and photos.",
         "NSCameraUsageDescription": "Phone Bridge uses the camera to scan the pairing code shown on your Android phone.",
         "UIBackgroundModes": [
-          "bluetooth-central"
+          "bluetooth-central",
+          "voip"
         ],
         "CFBundleDevelopmentRegion": "en",
         "CFBundleAllowMixedLocalizations": true,

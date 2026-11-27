@@ -102,19 +102,28 @@ final class ClientStore {
 
   func upsert(_ sms: [StoredSms]) {
     var byId = Dictionary(data.messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    // Provisional copies are few (recent sends and live receives); search only those, so a
+    // first sync of thousands of rows stays linear.
+    var provisional = byId.values.filter(ClientStore.isProvisional)
     for m in sms {
       // The same SMS can arrive live (id from the receive time), as a local echo of a send
       // ("local-…" or a negative id), and later from a sync (the provider's row id). Keep one.
-      let digits = ClientStore.numberKey(m.address)
-      // Only provisional copies collapse into a provider row; two real rows stay, even when
-      // identical (a code sent twice, "ok" twice).
-      if !ClientStore.isProvisional(m) {
-        // Each provider row replaces at most one provisional copy: the closest in time.
-        let match = byId.values
-          .filter { $0.id != m.id && ClientStore.isProvisional($0) && $0.direction == m.direction && $0.body == m.body
+      if ClientStore.isProvisional(m) {
+        provisional.removeAll { $0.id == m.id }
+        provisional.append(m)
+      } else if !provisional.isEmpty {
+        // Only provisional copies collapse into a provider row; two real rows stay, even when
+        // identical (a code sent twice, "ok" twice). Each provider row replaces at most one
+        // provisional copy: the closest in time.
+        let digits = ClientStore.numberKey(m.address)
+        let match = provisional
+          .filter { $0.id != m.id && $0.direction == m.direction && $0.body == m.body
             && ClientStore.numberKey($0.address) == digits && abs($0.timestamp - m.timestamp) < 180_000 }
           .min { abs($0.timestamp - m.timestamp) < abs($1.timestamp - m.timestamp) }
-        if let match { byId.removeValue(forKey: match.id) }
+        if let match {
+          byId.removeValue(forKey: match.id)
+          provisional.removeAll { $0.id == match.id }
+        }
       }
       byId[m.id] = m
     }

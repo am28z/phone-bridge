@@ -1,6 +1,6 @@
 # How to run Phone Bridge on your phones
 
-This guide installs the gateway on the Galaxy Note 10+ and the client on the iPhone Air, pairs
+This guide installs the gateway on the Galaxy Note 10+ and the client on an iPhone, pairs
 them, and checks each Phase 1 feature. It takes about 20 minutes the first time.
 
 ## Before you start
@@ -35,19 +35,34 @@ them, and checks each Phase 1 feature. It takes about 20 minutes the first time.
 
 ## Install the client on the iPhone
 
-1. Open the Xcode workspace:
+`app.json` sets `ios.appleTeamId` to the Personal Team (`4UKVU7CZ85`), so `npx expo prebuild`
+writes it into the Xcode project. If Xcode reports "Unable to log in with account", sign in
+again under **Settings › Accounts**. The session expires from time to time.
+
+1. Find the iPhone's UDID:
 
 	```bash
-	open ios/PhoneBridge.xcworkspace
+	xcrun devicectl list devices
 	```
 
-2. Select the **PhoneBridge** target, open **Signing & Capabilities**, and set **Team** to your
-   Personal Team. Leave the bundle identifier `io.github.am28z.phonebridge` as it is.
-3. Choose your iPhone as the run destination and the **Release** scheme configuration
-   (**Product › Scheme › Edit Scheme › Run › Build Configuration**), then press **Run**.
+2. Build a Release app for that iPhone. Replace `<udid>` with the value from step 1:
+
+	```bash
+	cd ios && xcodebuild -workspace PhoneBridge.xcworkspace -scheme PhoneBridge -configuration Release -destination "id=<udid>" -derivedDataPath build/device -allowProvisioningUpdates build && cd ..
+	```
+
+3. Install it:
+
+	```bash
+	xcrun devicectl device install app --device <udid> ios/build/device/Build/Products/Release-iphoneos/PhoneBridge.app
+	```
+
 4. On the iPhone, open **Settings › General › VPN & Device Management** and trust your
    developer certificate the first time.
-5. On iOS 26, turn on **Settings › Privacy & Security › Developer Mode** if iOS asks.
+5. Turn on **Settings › Privacy & Security › Developer Mode** if iOS asks.
+
+You can also open `ios/PhoneBridge.xcworkspace` in Xcode, choose the iPhone and the **Release**
+build configuration, and press **Run**.
 
 A Personal Team build expires after 7 days. Run it again from Xcode to renew it. See
 `docs/distribution.md` for longer-lived options.
