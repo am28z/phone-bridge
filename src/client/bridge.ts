@@ -1,6 +1,6 @@
 import * as Device from 'expo-device';
 
-import { ClientNative, type NativeSnapshot } from '../../modules/phone-bridge';
+import { ClientNative, type ContactsSource, type NativeSnapshot } from '../../modules/phone-bridge';
 import { mockCallLog, mockContacts, mockGateway, mockMessages } from './mock';
 import { toE164 } from './phone';
 import { getState, setState } from './store';
@@ -129,5 +129,17 @@ function fromSnapshot(snap: NativeSnapshot) {
     messages: (snap.messages ?? []) as unknown as Sms[],
     contacts: (snap.contacts ?? []) as unknown as Contact[],
     callLog: (snap.callLog ?? []) as unknown as CallLogEntry[],
+    data: snap.data ?? null,
   };
+}
+
+/** Saves where Phone Bridge takes its data from; the native side drops and fetches to match. */
+export function setDataSources(source: ContactsSource, smsHistory: boolean, callHistory: boolean) {
+  setState((s) => (s.data ? { data: { ...s.data, chosen: true, contactsSource: source, smsHistory, callHistory } } : {}));
+  ClientNative?.setDataSources(source, smsHistory, callHistory);
+}
+
+export function setSaveToIphone(on: boolean) {
+  setState((s) => (s.data ? { data: { ...s.data, saveToIphone: on } } : {}));
+  ClientNative?.setSaveToIphone(on);
 }

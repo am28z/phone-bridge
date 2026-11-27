@@ -59,7 +59,7 @@ export default function PairScreen() {
   };
 
   useEffect(() => {
-    if (openedWith?.startsWith(PREFIX)) void pair(openedWith);
+    if (openedWith?.startsWith(PREFIX)) queueMicrotask(() => void pair(openedWith));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openedWith]);
 

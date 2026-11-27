@@ -1,7 +1,8 @@
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { Alert } from 'react-native';
 
-import { initClient } from '@/client/bridge';
+import { initClient, setDataSources } from '@/client/bridge';
 import { selectMissedCount, selectUnreadTotal, useClient } from '@/client/store';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
@@ -16,6 +17,26 @@ export default function ClientTabs() {
   useEffect(() => {
     void initClient(lang);
   }, [lang]);
+
+  // First connection after pairing: ask where Phone Bridge takes its data from. Nothing is
+  // synced until the user answers; "Not Now" asks again on the next connection.
+  const connection = useClient((s) => s.connection);
+  const needsChoice = useClient((s) => !s.demo && s.data != null && !s.data.chosen);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (connection !== 'connected') {
+      asked.current = false;
+      return;
+    }
+    if (!needsChoice || asked.current) return;
+    asked.current = true;
+    Alert.alert(t.settings.chooseTitle, t.settings.chooseMessage, [
+      { text: t.settings.chooseAndroid, onPress: () => setDataSources('android', true, true) },
+      { text: t.settings.chooseIphone, onPress: () => setDataSources('iphone', false, false) },
+      { text: t.settings.chooseBoth, onPress: () => setDataSources('both', true, true), isPreferred: true },
+      { text: t.settings.chooseLater, style: 'cancel' },
+    ]);
+  }, [connection, needsChoice, t]);
 
   return (
     <NativeTabs minimizeBehavior="onScrollDown">

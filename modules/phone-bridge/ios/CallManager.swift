@@ -62,12 +62,15 @@ final class CallManager: NSObject, CXProviderDelegate {
 
   // MARK: Gateway -> CallKit
 
-  func reportIncoming(callId: String, number: String) {
+  /// `name` is shown only when the number is not in the iPhone's Contacts; iOS prefers the
+  /// contact card (name and photo) when it finds one for the handle.
+  func reportIncoming(callId: String, number: String, name: String? = nil) {
     let uuid = UUID()
     uuidByCallId[callId] = uuid
     callIdByUuid[uuid] = callId
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .phoneNumber, value: CallManager.e164(number))
+    if let name, !name.isEmpty { update.localizedCallerName = name }
     update.hasVideo = false
     update.supportsDTMF = true
     update.supportsHolding = false
@@ -75,6 +78,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     update.supportsUngrouping = false
     provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
       if let error { self?.log("callkit: report failed \(error.localizedDescription)") }
+      else { self?.log("callkit: incoming call shown") }
     }
   }
 

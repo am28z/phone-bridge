@@ -79,13 +79,32 @@ public class PhoneBridgeModule: Module {
       return [
         "leftBehindAlert": flag("leftBehind", true),
         "lowBatteryAlert": flag("lowBattery", true),
-        "syncContacts": flag("syncContacts", true),
         "messageSound": !flag("smsSoundOff", false),
       ]
     }
 
-    AsyncFunction("removeSyncedContacts") { () -> Int in
-      self.client.contacts.removeAll()
+    AsyncFunction("removeSyncedContacts") { (promise: Promise) in
+      self.client.contacts.removeAll { count in
+        self.client.iphoneContacts.reload()
+        promise.resolve(count)
+      }
+    }
+
+    /// source: "android" | "iphone" | "both".
+    Function("setDataSources") { (source: String, smsHistory: Bool, callHistory: Bool) in
+      let s = ContactsSource(rawValue: source) ?? .both
+      self.client.queue.async { self.client.setDataSources(source: s, smsHistory: smsHistory, callHistory: callHistory) }
+    }
+
+    Function("setSaveToIphone") { (on: Bool) in
+      self.client.queue.async { self.client.setSaveToIphone(on) }
+    }
+
+    /// How many gateway contacts saving to the iPhone's Contacts would add.
+    AsyncFunction("previewSaveToIphone") { (promise: Promise) in
+      self.client.queue.async {
+        self.client.contacts.preview(self.client.store.data.contacts) { promise.resolve($0) }
+      }
     }
   }
 }

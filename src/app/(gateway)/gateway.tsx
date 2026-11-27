@@ -48,7 +48,8 @@ export default function GatewayHome() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // Load after the first render; the result arrives in a callback, not in the effect body.
+    void Promise.resolve().then(refresh);
     if (!GatewayNative) return;
     const a = GatewayNative.addListener('onState', (s) => {
       setState(s);

@@ -6,6 +6,9 @@ enum BridgeUUIDs {
   static let service = CBUUID(string: "6B9E0001-5F3A-4D8C-9E21-7A4C2F1B3D50")
   static let psm = CBUUID(string: "6B9E0002-5F3A-4D8C-9E21-7A4C2F1B3D50")
   static let gatewayId = CBUUID(string: "6B9E0003-5F3A-4D8C-9E21-7A4C2F1B3D50")
+  /// Notify-only. The gateway pings it after queuing a call or SMS on the L2CAP channel:
+  /// iOS wakes a suspended app for GATT notifications, not for L2CAP data.
+  static let wake = CBUUID(string: "6B9E0004-5F3A-4D8C-9E21-7A4C2F1B3D50")
 }
 
 enum BridgeDefaults {

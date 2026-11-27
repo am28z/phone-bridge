@@ -28,6 +28,11 @@ final class BridgeClient {
   lazy var calls = CallManager(queue: queue, log: { [weak self] in self?.log($0) })
   let notifier = Notifier()
   lazy var contacts = ContactsSync(log: { [weak self] in self?.log($0) })
+  lazy var iphoneContacts: IphoneContacts = {
+    let c = IphoneContacts()
+    c.onChange = { [weak self] in self?.queue.async { self?.emit?("changed", ["kinds": ["contacts"]]) } }
+    return c
+  }()
 
   /// Events to JS: ("state", payload) or ("changed", ["kinds": [...]]) or ("log", ...).
   var emit: ((String, [String: Any]) -> Void)?
@@ -46,7 +51,18 @@ final class BridgeClient {
       #if DEBUG
       self.devHost = UserDefaults.standard.string(forKey: "phonebridge.devHost")
       #endif
+      self.log("app: launched (\(BleCentral.appStateName()))")
       if self.store.pairing?.confirmed == true { self.connect() }
+    }
+    let center = NotificationCenter.default
+    center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.queue.async { self?.log("app: background") }
+    }
+    center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.queue.async { self?.log("app: foreground") }
+    }
+    center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.queue.async { self?.log("app: device locked") }
     }
   }
 
@@ -55,7 +71,32 @@ final class BridgeClient {
     logs.append("\(stamp) \(line)")
     if logs.count > 300 { logs.removeFirst(logs.count - 300) }
     NSLog("[PhoneBridge] %@", line)
+    appendToLogFile("\(stamp) \(line)\n")
     emit?("log", ["line": line])
+  }
+
+  /// Keeps the log across launches and while the app runs in the background, where no console
+  /// is attached: Application Support/PhoneBridge/log.txt, trimmed to the last ~256 KB.
+  private lazy var logFile: URL = {
+    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    let dir = base.appendingPathComponent("PhoneBridge", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir.appendingPathComponent("log.txt")
+  }()
+
+  private func appendToLogFile(_ text: String) {
+    guard let data = text.data(using: .utf8) else { return }
+    let url = logFile
+    if let handle = try? FileHandle(forWritingTo: url) {
+      defer { try? handle.close() }
+      let size = (try? handle.seekToEnd()) ?? 0
+      try? handle.write(contentsOf: data)
+      if size > 512 * 1024, let all = try? Data(contentsOf: url) {
+        try? all.suffix(256 * 1024).write(to: url, options: .atomic)
+      }
+    } else {
+      try? data.write(to: url, options: .completeFileProtectionUntilFirstUserAuthentication)
+    }
   }
 
   private func setConnection(_ c: Connection) {
@@ -150,7 +191,12 @@ final class BridgeClient {
       self.reader = FrameReader()
       let pump = StreamPump(input: input, output: output)
       pump.onData = { [weak self] data in self?.queue.async { self?.received(data) } }
-      pump.onClose = { [weak self] _ in self?.queue.async { self?.linkLost() } }
+      pump.onClose = { [weak self] error in
+        self?.queue.async {
+          self?.log("link: closed\(error.map { " (\($0.localizedDescription))" } ?? "")")
+          self?.linkLost()
+        }
+      }
       self.pump = pump
       pump.start()
       do {
@@ -202,6 +248,8 @@ final class BridgeClient {
           }
           log("session: established")
           setConnection(.connected)
+          // The gateway relays calls only after the client's first envelope.
+          send(.ping)
           requestSync()
         }
       }
@@ -211,10 +259,44 @@ final class BridgeClient {
     }
   }
 
-  private func requestSync() {
-    send(.smsSyncRequest(SmsSyncRequest(sinceMillis: store.lastSmsTimestamp)))
-    send(.contactsSyncRequest)
-    send(.callLogSyncRequest(CallLogSyncRequest(sinceMillis: store.lastCallTimestamp)))
+  /// Asks the gateway for what changed. Nothing is fetched until the user has chosen where
+  /// Phone Bridge takes its data from; with history off, only items newer than the moment the
+  /// user turned it off are fetched (messages that arrived while the phones were apart).
+  private func requestSync(fullSms: Bool = false, fullCalls: Bool = false) {
+    guard DataPrefs.chosen else {
+      emit?("state", stateDictionary())
+      return
+    }
+    let smsSince = fullSms ? 0 : (DataPrefs.smsHistory ? store.lastSmsTimestamp : max(store.lastSmsTimestamp, DataPrefs.smsSince))
+    send(.smsSyncRequest(SmsSyncRequest(sinceMillis: smsSince)))
+    let callSince = fullCalls ? 0 : (DataPrefs.callHistory ? store.lastCallTimestamp : max(store.lastCallTimestamp, DataPrefs.callSince))
+    send(.callLogSyncRequest(CallLogSyncRequest(sinceMillis: callSince)))
+    if DataPrefs.contactsSource != .iphone { send(.contactsSyncRequest) }
+  }
+
+  /// Applies the user's data choice: drops what they no longer want, then syncs what they do.
+  func setDataSources(source: ContactsSource, smsHistory: Bool, callHistory: Bool) {
+    let refetch = DataPrefs.set(source: source, smsHistory: smsHistory, callHistory: callHistory)
+    if !smsHistory {
+      let since = DataPrefs.smsSince
+      store.data.messages.removeAll { $0.timestamp < since }
+    }
+    if !callHistory {
+      let since = DataPrefs.callSince
+      store.data.callLog.removeAll { $0.timestamp < since }
+    }
+    if source == .iphone { store.data.contacts = [] }
+    store.persist()
+    emit?("state", stateDictionary())
+    emit?("changed", ["kinds": ["messages", "callLog", "contacts"]])
+    if connection == .connected { requestSync(fullSms: refetch.sms, fullCalls: refetch.calls) }
+  }
+
+  /// Turns copying gateway contacts into the iPhone's Contacts on or off.
+  func setSaveToIphone(_ on: Bool) {
+    DataPrefs.setSaveToIphone(on)
+    emit?("state", stateDictionary())
+    if on, DataPrefs.contactsSource != .iphone { contacts.sync(store.data.contacts) { [weak self] _, _, _ in self?.iphoneContacts.reload() } }
   }
 
   private func handle(_ message: Message) {
@@ -259,20 +341,23 @@ final class BridgeClient {
         pendingContacts.append(contentsOf: batch.contacts.map(ClientStore.StoredContact.init))
       }
       if batch.isLast {
-        store.data.contacts = pendingContacts
+        if DataPrefs.contactsSource != .iphone { store.data.contacts = pendingContacts }
         pendingContacts = []
         store.persist()
+        log("sync: contacts \(store.data.contacts.count)")
         emit?("changed", ["kinds": ["contacts"]])
-        if UserDefaults.standard.object(forKey: "phonebridge.syncContacts") as? Bool ?? true {
-          contacts.sync(store.data.contacts)
+        if DataPrefs.saveToIphone, DataPrefs.contactsSource != .iphone {
+          contacts.sync(store.data.contacts) { [weak self] _, _, _ in self?.iphoneContacts.reload() }
         }
       }
     case .callLogBatch(let batch):
       store.upsert(calls: batch.entries.map(ClientStore.StoredCall.init))
       if batch.isLast { store.persist(); emit?("changed", ["kinds": ["callLog"]]) }
     case .callIncoming(let c):
-      calls.reportIncoming(callId: c.callId, number: c.number)
+      log("call: incoming \(c.callId) (app \(BleCentral.appStateName()))")
+      calls.reportIncoming(callId: c.callId, number: c.number, name: displayName(for: c.number))
     case .callStateChanged(let s):
+      log("call: \(s.callId) \(s.state)")
       calls.stateChanged(callId: s.callId,
                          active: s.state == .active,
                          ended: s.state == .ended,
@@ -297,7 +382,7 @@ final class BridgeClient {
   private func displayName(for address: String) -> String? {
     if let name = contacts.name(for: address) { return name }
     let key = String(address.filter(\.isNumber).suffix(10))
-    if key.count == 10, let match = store.data.contacts.first(where: { c in
+    if key.count == 10, DataPrefs.contactsSource != .iphone, let match = store.data.contacts.first(where: { c in
       c.phones.contains { String(($0["number"] ?? "").filter(\.isNumber).suffix(10)) == key }
     }) {
       return match.displayName
@@ -375,7 +460,7 @@ final class BridgeClient {
   // MARK: Snapshot for JS
 
   func stateDictionary() -> [String: Any] {
-    var d: [String: Any] = ["connection": connection.rawValue]
+    var d: [String: Any] = ["connection": connection.rawValue, "data": DataPrefs.dictionary]
     if let p = store.pairing { d["gatewayName"] = p.gatewayName; d["paired"] = p.confirmed }
     return d
   }
@@ -383,7 +468,14 @@ final class BridgeClient {
   func snapshot() -> [String: Any] {
     var d = stateDictionary()
     d["messages"] = store.data.messages.map(\.dictionary)
-    d["contacts"] = store.data.contacts.map(\.dictionary)
+    let rows = ContactMerge.merge(iphone: DataPrefs.contactsSource == .android ? [] : iphoneContacts.all,
+                                  android: store.data.contacts, source: DataPrefs.contactsSource,
+                                  savedFromAndroid: Set(contacts.created.values))
+    d["contacts"] = rows.map { row -> [String: Any] in
+      var c = row.contact.dictionary
+      c["origin"] = row.origin
+      return c
+    }
     d["callLog"] = store.data.callLog.map(\.dictionary)
     if let s = store.data.status { d["gateway"] = s.dictionary }
     return d

@@ -1,7 +1,19 @@
 import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
 
+export type ContactsSource = 'android' | 'iphone' | 'both';
+
+/** Where Phone Bridge takes its data from. `chosen` is false until the user answers. */
+export interface DataChoice {
+  chosen: boolean;
+  contactsSource: ContactsSource;
+  smsHistory: boolean;
+  callHistory: boolean;
+  saveToIphone: boolean;
+}
+
 export interface NativeSnapshot {
   connection: 'unpaired' | 'searching' | 'connecting' | 'connected' | 'disconnected';
+  data?: DataChoice;
   paired?: boolean;
   gatewayName?: string;
   messages?: Record<string, unknown>[];
@@ -26,8 +38,11 @@ interface ClientModule {
   syncAll(): void;
   requestPermissions(): Promise<{ notifications: boolean; contacts: boolean }>;
   setPref(key: string, value: boolean): void;
-  getPrefs?(): { leftBehindAlert: boolean; lowBatteryAlert: boolean; syncContacts: boolean; messageSound: boolean };
+  getPrefs?(): { leftBehindAlert: boolean; lowBatteryAlert: boolean; messageSound: boolean };
   removeSyncedContacts(): Promise<number>;
+  setDataSources(source: ContactsSource, smsHistory: boolean, callHistory: boolean): void;
+  setSaveToIphone(on: boolean): void;
+  previewSaveToIphone(): Promise<number>;
   addListener(event: 'onState', cb: (s: NativeSnapshot) => void): EventSubscription;
   addListener(event: 'onChanged', cb: (e: { kinds: string[] }) => void): EventSubscription;
   addListener(event: 'onLog', cb: (e: { line: string }) => void): EventSubscription;

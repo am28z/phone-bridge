@@ -1,5 +1,6 @@
 import CoreBluetooth
 import Foundation
+import UIKit
 
 /// Finds the paired gateway, reads its PSM over GATT and opens the L2CAP channel.
 /// State restoration lets iOS relaunch the app in the background when the gateway reappears
@@ -16,6 +17,8 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
   var onChannel: ((InputStream, OutputStream) -> Void)?
   var onDisconnect: (() -> Void)?
   private(set) var wantsConnection = false
+  /// Peripherals that answered with another gateway's ID during this run; skipped when seen again.
+  private var otherGateways = Set<UUID>()
 
   private static let peripheralKey = "phonebridge.peripheral"
 
@@ -90,7 +93,14 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
   func centralManager(_ central: CBCentralManager, didDiscover p: CBPeripheral,
                       advertisementData: [String: Any], rssi RSSI: NSNumber) {
-    guard peripheral == nil || peripheral?.state == .disconnected else { return }
+    guard !otherGateways.contains(p.identifier) else { return }
+    if let current = peripheral {
+      if current.state == .connected { return }
+      if current.identifier == p.identifier, current.state == .connecting { return }
+      // A pending connect to a remembered identifier can wait forever: the gateway is not bonded,
+      // so its rotating private address shows up as a new peripheral. Follow the fresh one.
+      if current.state == .connecting { central.cancelPeripheralConnection(current) }
+    }
     log("ble: discovered gateway candidate rssi=\(RSSI)")
     connect(p)
   }
@@ -109,6 +119,8 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
 
   func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral,
                       timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+    // Ignore a stale pending connect we cancelled, or a peripheral that belongs to another gateway.
+    guard p.identifier == peripheral?.identifier, !otherGateways.contains(p.identifier) else { return }
     log("ble: disconnected")
     channel = nil
     onDisconnect?()
@@ -124,7 +136,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     guard let service = p.services?.first(where: { $0.uuid == BridgeUUIDs.service }) else {
       central.cancelPeripheralConnection(p); return
     }
-    p.discoverCharacteristics([BridgeUUIDs.psm, BridgeUUIDs.gatewayId], for: service)
+    p.discoverCharacteristics([BridgeUUIDs.psm, BridgeUUIDs.gatewayId, BridgeUUIDs.wake], for: service)
   }
 
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -134,16 +146,38 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     p.readValue(for: id)
   }
 
+  func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+    if characteristic.uuid == BridgeUUIDs.wake {
+      log("ble: wake \(characteristic.isNotifying ? "on" : "off")\(error.map { " \($0.localizedDescription)" } ?? "")")
+    }
+  }
+
   func peripheral(_ p: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+    if characteristic.uuid == BridgeUUIDs.wake {
+      // Being here means iOS woke the app. Keep it running long enough to read the L2CAP data
+      // (a call to report, an SMS to show) that the gateway queued just before this ping.
+      log("ble: woken by gateway (app \(BleCentral.appStateName()))")
+      BleCentral.holdBackgroundTime()
+      return
+    }
     guard let value = characteristic.value else { return }
     if characteristic.uuid == BridgeUUIDs.gatewayId {
       if let expected = expectedGatewayId, expected != value {
         log("ble: different gateway, ignoring")
+        otherGateways.insert(p.identifier)
         central.cancelPeripheralConnection(p)
         peripheral = nil
+        if wantsConnection {
+          central.scanForPeripherals(withServices: [BridgeUUIDs.service], options: nil)
+        }
         return
       }
       UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.peripheralKey)
+      if let wake = characteristic.service?.characteristics?.first(where: { $0.uuid == BridgeUUIDs.wake }) {
+        p.setNotifyValue(true, for: wake)
+      } else {
+        log("ble: gateway has no wake characteristic")
+      }
       if let psmChar = characteristic.service?.characteristics?.first(where: { $0.uuid == BridgeUUIDs.psm }) {
         p.readValue(for: psmChar)
       }
@@ -152,6 +186,33 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
       log("ble: opening l2cap psm=\(psm)")
       p.openL2CAPChannel(psm)
     }
+  }
+
+  private static var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+  /// Asks iOS for up to ~30 seconds of background time; ends any earlier request first.
+  static func holdBackgroundTime() {
+    DispatchQueue.main.async {
+      let app = UIApplication.shared
+      guard app.applicationState != .active else { return }
+      if backgroundTask != .invalid { app.endBackgroundTask(backgroundTask) }
+      backgroundTask = app.beginBackgroundTask(withName: "phonebridge.wake") {
+        app.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+      }
+    }
+  }
+
+  static func appStateName() -> String {
+    let read = { () -> String in
+      switch UIApplication.shared.applicationState {
+      case .active: return "active"
+      case .inactive: return "inactive"
+      case .background: return "background"
+      @unknown default: return "unknown"
+      }
+    }
+    return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
   }
 
   func peripheral(_ p: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {

@@ -9,6 +9,7 @@ import type {
   GatewayStatus,
   Sms,
 } from './types';
+import type { DataChoice } from '../../modules/phone-bridge';
 
 export interface ClientState {
   connection: ConnectionState;
@@ -19,6 +20,8 @@ export interface ClientState {
   /** True while the app runs on demo data instead of a paired gateway. */
   demo: boolean;
   prefs: Prefs;
+  /** Where Phone Bridge takes its data from; null in demo mode or before the native snapshot. */
+  data: DataChoice | null;
 }
 
 export interface Prefs {
@@ -26,8 +29,6 @@ export interface Prefs {
   leftBehindAlert: boolean;
   /** Alert when the gateway battery falls to 20%. */
   lowBatteryAlert: boolean;
-  /** Write gateway contacts into the iPhone's Contacts. */
-  syncContacts: boolean;
   /** Play a sound for SMS notifications. */
   messageSound: boolean;
 }
@@ -39,7 +40,8 @@ let state: ClientState = {
   contacts: [],
   callLog: [],
   demo: false,
-  prefs: { leftBehindAlert: true, lowBatteryAlert: true, syncContacts: true, messageSound: true },
+  prefs: { leftBehindAlert: true, lowBatteryAlert: true, messageSound: true },
+  data: null,
 };
 
 const listeners = new Set<() => void>();

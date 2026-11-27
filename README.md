@@ -15,9 +15,11 @@ the gateway and the iOS build is the client.
 | iOS client UI (Calls, Messages, Contacts, Keypad, Settings) in English and Persian | Done, checked on the iOS 26 simulator |
 | Wire protocol (`packages/protocol`): pairing, X25519 handshake, AES-256-GCM, messages | Done, 37 Swift and 33 Kotlin tests |
 | Pairing, SMS receive and reply, contacts and call-log sync | Working end to end between the simulator and an Android emulator |
-| Bluetooth LE link (L2CAP) | Compiles on both sides; never run (simulators have no Bluetooth) |
-| CallKit calls and call control | Compiles; not run yet |
-| Two-way call audio (Phase 2) | Researched; see `docs/research/call-audio.md` |
+| Bluetooth LE link (L2CAP) | Working between an iPhone 13 (iOS 27.2) and the Note 10+: pairing, encrypted link, auto-reconnect, live SMS |
+| CallKit calls and call control | Working on the iPhone 13: rings on the lock screen (woken by a GATT notification), answer, end, dial |
+| Data sources | The user picks Android, iPhone or both; contacts with the same number appear once |
+| In-call screen while unlocked | Missing: iOS shows its call screen only on the lock screen |
+| Two-way call audio (Phase 2) | Not built. Researched; see `docs/research/call-audio.md` |
 
 ## Layout
 

@@ -47,6 +47,8 @@ export interface Contact {
   id: string;
   displayName: string;
   phones: ContactPhone[];
+  /** Which phone the contact comes from; "both" when the same person is on each. */
+  origin?: 'iphone' | 'android' | 'both';
 }
 
 export type CallKind = 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'blocked';
