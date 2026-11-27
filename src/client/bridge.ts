@@ -112,14 +112,14 @@ export async function initClient(lang: 'en' | 'fa') {
   ClientNative.addListener('onChanged', () => void refreshFromNative());
   const snap = await ClientNative.getSnapshot();
   if (snap.connection === 'unpaired' && shouldAutoDemo) startDemo(lang);
-  else setState(fromSnapshot(snap));
+  else setState((s) => ({ ...fromSnapshot(snap), lastCall: snap.call ?? s.lastCall }));
 }
 
 async function refreshFromNative() {
   if (!ClientNative || getState().demo) return;
   const snap = await ClientNative.getSnapshot();
   if (getState().demo) return;
-  setState(fromSnapshot(snap));
+  setState((s) => ({ ...fromSnapshot(snap), lastCall: snap.call ?? s.lastCall }));
 }
 
 function fromSnapshot(snap: NativeSnapshot) {
@@ -130,6 +130,7 @@ function fromSnapshot(snap: NativeSnapshot) {
     contacts: (snap.contacts ?? []) as unknown as Contact[],
     callLog: (snap.callLog ?? []) as unknown as CallLogEntry[],
     data: snap.data ?? null,
+    activeCall: snap.call ?? null,
   };
 }
 

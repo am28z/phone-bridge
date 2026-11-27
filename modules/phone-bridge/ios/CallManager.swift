@@ -1,6 +1,7 @@
 import AVFoundation
 import CallKit
 import Foundation
+import UIKit
 
 /// Bridges gateway calls to CallKit, so they ring on the lock screen, use the iPhone's own
 /// ringtone and contact names, and appear in the Phone app's Recents.
@@ -16,7 +17,10 @@ final class CallManager: NSObject, CXProviderDelegate {
   private let provider: CXProvider
   private let controller = CXCallController()
   private let log: (String) -> Void
+  private let queue: DispatchQueue
   var onCommand: ((Command) -> Void)?
+  /// Plays the call's audio while CallKit has the audio session active.
+  lazy var audio = CallAudio(queue: queue, log: log)
 
   /// CallKit UUID <-> gateway call ID.
   private var uuidByCallId: [String: UUID] = [:]
@@ -26,10 +30,41 @@ final class CallManager: NSObject, CXProviderDelegate {
   /// Outgoing calls waiting for the gateway's call ID, oldest first.
   private var pendingDials: [UUID] = []
 
+  /// The call the in-app call screen shows. iOS draws its own call screen only on the lock
+  /// screen; when the iPhone is unlocked the app must show one.
+  struct CurrentCall {
+    var uuid: UUID
+    var number: String
+    var name: String?
+    var outgoing: Bool
+    var state: String  // ringing, dialing, connecting, active
+    var connectedAt: Date?
+    var muted = false
+    var speaker = false
+
+    var dictionary: [String: Any] {
+      var d: [String: Any] = ["number": number, "direction": outgoing ? "outgoing" : "incoming",
+                              "state": state, "muted": muted, "speaker": speaker]
+      if let name { d["name"] = name }
+      if let connectedAt { d["connectedAt"] = connectedAt.timeIntervalSince1970 * 1000 }
+      return d
+    }
+  }
+  private(set) var current: CurrentCall? {
+    didSet {
+      onCallChanged?()
+      // Like the Phone app: the screen turns off at the ear, except on speaker.
+      let nearEar = current != nil && current?.speaker == false
+      DispatchQueue.main.async { UIDevice.current.isProximityMonitoringEnabled = nearEar }
+    }
+  }
+  var onCallChanged: (() -> Void)?
+
   /// Delegate callbacks run on the client queue, the same queue that reports gateway events,
   /// so the call maps below are only touched from one queue.
   init(queue: DispatchQueue, log: @escaping (String) -> Void) {
     self.log = log
+    self.queue = queue
     provider = CXProvider(configuration: CallManager.configuration())
     super.init()
     provider.setDelegate(self, queue: queue)
@@ -76,6 +111,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     update.supportsHolding = false
     update.supportsGrouping = false
     update.supportsUngrouping = false
+    current = CurrentCall(uuid: uuid, number: number, name: name, outgoing: false, state: "ringing")
     provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
       if let error { self?.log("callkit: report failed \(error.localizedDescription)") }
       else { self?.log("callkit: incoming call shown") }
@@ -100,6 +136,10 @@ final class CallManager: NSObject, CXProviderDelegate {
     if active, outgoing.contains(uuid) {
       provider.reportOutgoingCall(with: uuid, connectedAt: Date())
     }
+    if active, current?.uuid == uuid, current?.state != "active", outgoing.contains(uuid) || answered.contains(uuid) {
+      current?.state = "active"
+      current?.connectedAt = Date()
+    }
     // Answered on the Android phone itself: stop ringing here.
     if active, !outgoing.contains(uuid), !answered.contains(uuid) {
       provider.reportCall(with: uuid, endedAt: Date(), reason: .answeredElsewhere)
@@ -122,6 +162,41 @@ final class CallManager: NSObject, CXProviderDelegate {
     for uuid in callIdByUuid.keys { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
     for uuid in pendingDials { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
     uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
+    current = nil
+  }
+
+  // MARK: Call screen controls
+
+  func endCurrent() {
+    guard let uuid = current?.uuid else { return }
+    request(CXEndCallAction(call: uuid))
+  }
+
+  func setMuted(_ muted: Bool) {
+    guard let uuid = current?.uuid else { return }
+    request(CXSetMutedCallAction(call: uuid, muted: muted))
+  }
+
+  func playDtmf(_ digits: String) {
+    guard let uuid = current?.uuid else { return }
+    request(CXPlayDTMFCallAction(call: uuid, digits: digits, type: .singleTone))
+  }
+
+  /// Routes call audio to the loudspeaker or back to the receiver.
+  func setSpeaker(_ on: Bool) {
+    do {
+      try AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+      current?.speaker = on
+      log("audio: speaker \(on ? "on" : "off")")
+    } catch {
+      log("audio: speaker switch failed \(error.localizedDescription)")
+    }
+  }
+
+  private func request(_ action: CXCallAction) {
+    controller.request(CXTransaction(action: action)) { [weak self] error in
+      if let error { self?.log("callkit: \(type(of: action)) failed \(error.localizedDescription)") }
+    }
   }
 
   // MARK: App -> CallKit
@@ -138,12 +213,15 @@ final class CallManager: NSObject, CXProviderDelegate {
   // MARK: CXProviderDelegate
 
   func providerDidReset(_ provider: CXProvider) {
+    current = nil
     uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
   }
 
   func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
     outgoing.insert(action.callUUID)
     pendingDials.append(action.callUUID)
+    current = CurrentCall(uuid: action.callUUID, number: action.handle.value, name: nil, outgoing: true, state: "dialing")
+    CallAudio.configureSession()
     onCommand?(.dial(number: action.handle.value))
     action.fulfill()
   }
@@ -151,6 +229,8 @@ final class CallManager: NSObject, CXProviderDelegate {
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
     guard let callId = callIdByUuid[action.callUUID] else { action.fail(); return }
     answered.insert(action.callUUID)
+    if current?.uuid == action.callUUID { current?.state = "connecting" }
+    CallAudio.configureSession()
     onCommand?(.answer(callId: callId))
     action.fulfill()
   }
@@ -176,7 +256,8 @@ final class CallManager: NSObject, CXProviderDelegate {
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-    // Call audio arrives in Phase 2; mute is accepted so the system UI stays consistent.
+    // The iPhone's voice does not reach the call yet; the state keeps both screens in step.
+    if current?.uuid == action.callUUID { current?.muted = action.isMuted }
     action.fulfill()
   }
 
@@ -184,10 +265,18 @@ final class CallManager: NSObject, CXProviderDelegate {
     action.fail()
   }
 
-  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {}
-  func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {}
+  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+    log("callkit: audio session active")
+    audio.start()
+  }
+
+  func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+    log("callkit: audio session inactive")
+    audio.stop()
+  }
 
   private func forget(_ uuid: UUID) {
+    if current?.uuid == uuid { current = nil }
     if let callId = callIdByUuid.removeValue(forKey: uuid) { uuidByCallId.removeValue(forKey: callId) }
     answered.remove(uuid)
     outgoing.remove(uuid)

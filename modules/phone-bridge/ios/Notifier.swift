@@ -49,13 +49,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     UNUserNotificationCenter.current().add(request)
   }
 
-  func postAlert(id: String, title: String, body: String) {
+  /// Posts an alert now, or after `delay` seconds. A delayed alert is held by iOS, so it still
+  /// arrives if the app is suspended in the meantime; `cancelAlert(id:)` withdraws it.
+  func postAlert(id: String, title: String, body: String, after delay: TimeInterval = 0) {
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
     content.sound = .default
     content.interruptionLevel = .timeSensitive
-    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) : nil
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+  }
+
+  /// Withdraws an alert that is waiting or already shown, because it is no longer true.
+  func cancelAlert(id: String) {
+    let center = UNUserNotificationCenter.current()
+    center.removePendingNotificationRequests(withIdentifiers: [id])
+    center.removeDeliveredNotifications(withIdentifiers: [id])
   }
 
   private func communicationContent(_ content: UNMutableNotificationContent, address: String,

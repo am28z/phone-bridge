@@ -28,7 +28,7 @@ export default function SettingsScreen() {
   const sim = gateway?.sims[0];
   const setPref = (key: keyof typeof prefs, value: boolean) => {
     setState((s) => ({ prefs: { ...s.prefs, [key]: value } }));
-    const nativeKey = { leftBehindAlert: 'leftBehind', lowBatteryAlert: 'lowBattery', messageSound: 'smsSoundOff' }[key];
+    const nativeKey = { leftBehindAlert: 'leftBehind', lowBatteryAlert: 'lowBattery', messageSound: 'smsSoundOff', audioTestTone: 'audioTestTone' }[key];
     ClientNative?.setPref(nativeKey, key === 'messageSound' ? !value : value);
   };
 
@@ -130,6 +130,14 @@ export default function SettingsScreen() {
               systemImage="speaker.wave.2"
               isOn={prefs.messageSound}
               onIsOnChange={(on) => setPref('messageSound', on)}
+            />
+          </Section>
+          <Section title={t.settings.callAudio} footer={<Text>{t.settings.callAudioFooter}</Text>}>
+            <Toggle
+              label={t.settings.testTone}
+              systemImage="waveform"
+              isOn={prefs.audioTestTone}
+              onIsOnChange={(on) => setPref('audioTestTone', on)}
             />
           </Section>
           {data && !demo ? (

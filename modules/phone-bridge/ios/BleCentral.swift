@@ -15,6 +15,11 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
   /// 8-byte ID of the paired gateway; other gateways are ignored.
   var expectedGatewayId: Data?
   var onChannel: ((InputStream, OutputStream) -> Void)?
+  /// The audio channel opened; streams for call audio.
+  var onAudioChannel: ((InputStream, OutputStream) -> Void)?
+  private var audioChannel: CBL2CAPChannel?
+  private var controlPsm: CBL2CAPPSM?
+  private var audioPsm: CBL2CAPPSM?
   var onDisconnect: (() -> Void)?
   private(set) var wantsConnection = false
   /// Peripherals that answered with another gateway's ID during this run; skipped when seen again.
@@ -67,6 +72,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     if let p = peripheral { central.cancelPeripheralConnection(p) }
     peripheral = nil
     channel = nil
+    audioChannel = nil
   }
 
   private func connect(_ p: CBPeripheral) {
@@ -123,6 +129,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     guard p.identifier == peripheral?.identifier, !otherGateways.contains(p.identifier) else { return }
     log("ble: disconnected")
     channel = nil
+    audioChannel = nil
     onDisconnect?()
     guard wantsConnection else { return }
     // A pending connect never times out and survives backgrounding.
@@ -136,7 +143,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     guard let service = p.services?.first(where: { $0.uuid == BridgeUUIDs.service }) else {
       central.cancelPeripheralConnection(p); return
     }
-    p.discoverCharacteristics([BridgeUUIDs.psm, BridgeUUIDs.gatewayId, BridgeUUIDs.wake], for: service)
+    p.discoverCharacteristics([BridgeUUIDs.psm, BridgeUUIDs.gatewayId, BridgeUUIDs.wake, BridgeUUIDs.audioPsm], for: service)
   }
 
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
@@ -178,11 +185,17 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
       } else {
         log("ble: gateway has no wake characteristic")
       }
+      if let audioChar = characteristic.service?.characteristics?.first(where: { $0.uuid == BridgeUUIDs.audioPsm }) {
+        p.readValue(for: audioChar)
+      }
       if let psmChar = characteristic.service?.characteristics?.first(where: { $0.uuid == BridgeUUIDs.psm }) {
         p.readValue(for: psmChar)
       }
+    } else if characteristic.uuid == BridgeUUIDs.audioPsm, value.count == 2 {
+      audioPsm = CBL2CAPPSM(UInt16(value[value.startIndex]) << 8 | UInt16(value[value.startIndex + 1]))
     } else if characteristic.uuid == BridgeUUIDs.psm, value.count == 2 {
       let psm = CBL2CAPPSM(UInt16(value[value.startIndex]) << 8 | UInt16(value[value.startIndex + 1]))
+      controlPsm = psm
       log("ble: opening l2cap psm=\(psm)")
       p.openL2CAPChannel(psm)
     }
@@ -215,10 +228,37 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
   }
 
+  /// Asks for the link's signal strength; the answer is logged.
+  func readRssi() {
+    if let p = peripheral, p.state == .connected { p.readRSSI() }
+  }
+
+  func peripheral(_ p: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
+    if error == nil { log("ble: rssi \(RSSI)") }
+  }
+
+  /// Forgets a closed audio channel so `openAudioChannel()` can open it again.
+  func audioChannelClosed() { audioChannel = nil }
+
+  /// Opens the audio channel once the control session is up. No-op if the gateway has none.
+  func openAudioChannel() {
+    guard let p = peripheral, p.state == .connected, let psm = audioPsm, audioChannel == nil else { return }
+    log("ble: opening audio channel psm=\(psm)")
+    p.openL2CAPChannel(psm)
+  }
+
   func peripheral(_ p: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
+    // The audio channel is optional: its failure must not tear down the control link.
+    let isAudio = channel.map { $0.psm != controlPsm && $0.psm == audioPsm } ?? (controlPsm != nil && self.channel != nil)
     guard let channel, error == nil else {
-      log("ble: l2cap failed \(error?.localizedDescription ?? "")")
-      central.cancelPeripheralConnection(p)
+      log("ble: l2cap failed \(isAudio ? "(audio) " : "")\(error?.localizedDescription ?? "")")
+      if !isAudio { central.cancelPeripheralConnection(p) }
+      return
+    }
+    if isAudio {
+      audioChannel = channel
+      log("ble: audio channel open")
+      onAudioChannel?(channel.inputStream, channel.outputStream)
       return
     }
     self.channel = channel

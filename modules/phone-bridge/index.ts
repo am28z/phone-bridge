@@ -11,9 +11,22 @@ export interface DataChoice {
   saveToIphone: boolean;
 }
 
+/** The call shown on the in-app call screen (iOS draws its own only on the lock screen). */
+export interface ActiveCall {
+  number: string;
+  name?: string;
+  direction: 'incoming' | 'outgoing';
+  state: 'ringing' | 'dialing' | 'connecting' | 'active';
+  /** Milliseconds since 1970, once the call connected. */
+  connectedAt?: number;
+  muted: boolean;
+  speaker: boolean;
+}
+
 export interface NativeSnapshot {
   connection: 'unpaired' | 'searching' | 'connecting' | 'connected' | 'disconnected';
   data?: DataChoice;
+  call?: ActiveCall;
   paired?: boolean;
   gatewayName?: string;
   messages?: Record<string, unknown>[];
@@ -33,12 +46,16 @@ interface ClientModule {
   markThreadRead(threadId: string): void;
   deleteThread(threadId: string): void;
   dial(number: string): void;
+  endCall(): void;
+  setMuted(muted: boolean): void;
+  setSpeaker(on: boolean): void;
+  playDtmf(digits: string): void;
   setHotspot(on: boolean): void;
   ringGateway(start: boolean): void;
   syncAll(): void;
   requestPermissions(): Promise<{ notifications: boolean; contacts: boolean }>;
   setPref(key: string, value: boolean): void;
-  getPrefs?(): { leftBehindAlert: boolean; lowBatteryAlert: boolean; messageSound: boolean };
+  getPrefs?(): { leftBehindAlert: boolean; lowBatteryAlert: boolean; messageSound: boolean; audioTestTone: boolean };
   removeSyncedContacts(): Promise<number>;
   setDataSources(source: ContactsSource, smsHistory: boolean, callHistory: boolean): void;
   setSaveToIphone(on: boolean): void;

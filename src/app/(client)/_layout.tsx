@@ -1,9 +1,10 @@
+import { router, usePathname } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useEffect, useRef } from 'react';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
 
 import { initClient, setDataSources } from '@/client/bridge';
-import { selectMissedCount, selectUnreadTotal, useClient } from '@/client/store';
+import { getState, selectMissedCount, selectUnreadTotal, useClient } from '@/client/store';
 import { useLanguage, useStrings } from '@/i18n';
 import { formatNumber } from '@/i18n/format';
 import { GatewayAccessory } from '@/ui/GatewayAccessory';
@@ -17,6 +18,28 @@ export default function ClientTabs() {
   useEffect(() => {
     void initClient(lang);
   }, [lang]);
+
+  // iOS draws its call screen only on the lock screen. Whenever the app is in front with a
+  // call that is not just ringing (answered, dialing, or opened from the green call pill),
+  // show the in-app call screen.
+  const callState = useClient((s) => s.activeCall?.state);
+  const pathname = usePathname();
+  const onCallScreen = useRef(false);
+  useEffect(() => {
+    onCallScreen.current = pathname === '/call';
+  }, [pathname]);
+  useEffect(() => {
+    const present = () => {
+      const call = getState().activeCall;
+      if (!call || call.state === 'ringing' || onCallScreen.current) return;
+      if (AppState.currentState !== 'active') return;
+      onCallScreen.current = true;
+      router.push('/call');
+    };
+    present();
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && present());
+    return () => sub.remove();
+  }, [callState]);
 
   // First connection after pairing: ask where Phone Bridge takes its data from. Nothing is
   // synced until the user answers; "Not Now" asks again on the next connection.

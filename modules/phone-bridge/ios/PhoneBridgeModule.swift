@@ -57,6 +57,10 @@ public class PhoneBridgeModule: Module {
     }
 
     Function("dial") { (number: String) in self.client.dial(number) }
+    Function("endCall") { self.client.queue.async { self.client.calls.endCurrent() } }
+    Function("setMuted") { (muted: Bool) in self.client.queue.async { self.client.calls.setMuted(muted) } }
+    Function("setSpeaker") { (on: Bool) in self.client.queue.async { self.client.calls.setSpeaker(on) } }
+    Function("playDtmf") { (digits: String) in self.client.queue.async { self.client.calls.playDtmf(digits) } }
     Function("setHotspot") { (on: Bool) in self.client.queue.async { self.client.setHotspot(on) } }
     Function("ringGateway") { (start: Bool) in self.client.queue.async { self.client.ringGateway(start) } }
     Function("syncAll") { self.client.queue.async { self.client.syncAll() } }
@@ -80,6 +84,7 @@ public class PhoneBridgeModule: Module {
         "leftBehindAlert": flag("leftBehind", true),
         "lowBatteryAlert": flag("lowBattery", true),
         "messageSound": !flag("smsSoundOff", false),
+        "audioTestTone": flag("audioTestTone", true),
       ]
     }
 

@@ -9,6 +9,8 @@ enum BridgeUUIDs {
   /// Notify-only. The gateway pings it after queuing a call or SMS on the L2CAP channel:
   /// iOS wakes a suspended app for GATT notifications, not for L2CAP data.
   static let wake = CBUUID(string: "6B9E0004-5F3A-4D8C-9E21-7A4C2F1B3D50")
+  /// Read: u16 big-endian PSM of the audio L2CAP channel (Phase 2 call audio).
+  static let audioPsm = CBUUID(string: "6B9E0005-5F3A-4D8C-9E21-7A4C2F1B3D50")
 }
 
 enum BridgeDefaults {

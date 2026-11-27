@@ -9,7 +9,7 @@ import type {
   GatewayStatus,
   Sms,
 } from './types';
-import type { DataChoice } from '../../modules/phone-bridge';
+import type { ActiveCall, DataChoice } from '../../modules/phone-bridge';
 
 export interface ClientState {
   connection: ConnectionState;
@@ -22,6 +22,10 @@ export interface ClientState {
   prefs: Prefs;
   /** Where Phone Bridge takes its data from; null in demo mode or before the native snapshot. */
   data: DataChoice | null;
+  /** The call in progress, for the in-app call screen. */
+  activeCall: ActiveCall | null;
+  /** The most recent call, kept after it ends so the call screen can say "Call Ended". */
+  lastCall: ActiveCall | null;
 }
 
 export interface Prefs {
@@ -31,6 +35,8 @@ export interface Prefs {
   lowBatteryAlert: boolean;
   /** Play a sound for SMS notifications. */
   messageSound: boolean;
+  /** Play a test tone in calls while no call audio arrives (Phase 2 testing). */
+  audioTestTone: boolean;
 }
 
 let state: ClientState = {
@@ -40,8 +46,10 @@ let state: ClientState = {
   contacts: [],
   callLog: [],
   demo: false,
-  prefs: { leftBehindAlert: true, lowBatteryAlert: true, messageSound: true },
+  prefs: { leftBehindAlert: true, lowBatteryAlert: true, messageSound: true, audioTestTone: true },
   data: null,
+  activeCall: null,
+  lastCall: null,
 };
 
 const listeners = new Set<() => void>();

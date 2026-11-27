@@ -24,6 +24,14 @@ final class BridgeClient {
   private var lowBatteryNotified = false
   private var devHost: String?
   private var reconnectWork: DispatchWorkItem?
+  private var callsEndWork: DispatchWorkItem?
+  // Phase 2 call audio: the second L2CAP channel.
+  private var audioPump: StreamPump?
+  private var audioReader = FrameReader()
+  private var audioCrypto: AudioChannelCrypto?
+  private lazy var opus = OpusDecoder()
+  private var audioPackets = 0
+  private var audioStatPeak: Int16 = 0
 
   lazy var calls = CallManager(queue: queue, log: { [weak self] in self?.log($0) })
   let notifier = Notifier()
@@ -46,6 +54,10 @@ final class BridgeClient {
   func boot() {
     queue.async {
       self.calls.onCommand = { [weak self] cmd in self?.queue.async { self?.handle(cmd) } }
+      self.calls.onCallChanged = { [weak self] in
+        guard let self else { return }
+        self.emit?("state", self.stateDictionary())
+      }
       self.notifier.install()
       self.notifier.onReply = { [weak self] address, text in self?.queue.async { self?.sendSms(address: address, body: text, simSlot: nil) } }
       #if DEBUG
@@ -104,17 +116,24 @@ final class BridgeClient {
     let wasConnected = connection == .connected
     connection = c
     emit?("state", stateDictionary())
-    // Only an unexpected link loss with a paired gateway counts as "left behind".
+    if c == .connected || c == .unpaired { notifier.cancelAlert(id: "left-behind") }
+    // Only an unexpected link loss with a paired gateway counts as "left behind". The link
+    // also drops for a few seconds now and then and comes straight back, so the alert waits
+    // a minute and is withdrawn if the phones reconnect first.
     if wasConnected && c == .disconnected && store.pairing?.confirmed == true
       && UserDefaults.standard.object(forKey: "phonebridge.leftBehind") as? Bool ?? true {
       let fa = Locale.preferredLanguages.first?.hasPrefix("fa") == true
       notifier.postAlert(
         id: "left-behind",
         title: fa ? "گوشی اندروید از دسترس خارج شد" : "Android phone out of range",
-        body: fa ? "تماس‌ها و پیامک‌ها تا اتصال دوباره به این آیفون نمی‌رسند." : "Calls and messages won't reach this iPhone until it reconnects."
+        body: fa ? "تماس‌ها و پیامک‌ها تا اتصال دوباره به این آیفون نمی‌رسند." : "Calls and messages won't reach this iPhone until it reconnects.",
+        after: BridgeClient.leftBehindDelay
       )
     }
   }
+
+  /// How long the link must stay down before the "out of range" alert appears.
+  static let leftBehindDelay: TimeInterval = 60
 
   // MARK: Pairing
 
@@ -167,6 +186,7 @@ final class BridgeClient {
     if ble == nil {
       ble = BleCentral(queue: queue, log: { [weak self] in self?.log($0) })
       ble?.onChannel = { [weak self] input, output in self?.attach(input: input, output: output) }
+      ble?.onAudioChannel = { [weak self] input, output in self?.queue.async { self?.attachAudio(input: input, output: output) } }
       ble?.onDisconnect = { [weak self] in self?.linkLost() }
     }
     ble?.expectedGatewayId = Data(hex: pairing.gatewayId)
@@ -217,7 +237,19 @@ final class BridgeClient {
     pump = nil
     session = nil
     handshake = nil
-    calls.endAll()
+    audioPump?.close()
+    audioPump = nil
+    audioCrypto = nil
+    // The link often comes back within seconds (the gateway restarts it, or the radio drops
+    // briefly); ending the CallKit call at once would hang up on the user. Wait first.
+    callsEndWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, self.connection != .connected else { return }
+      self.log("call: link still down, ending calls")
+      self.calls.endAll()
+    }
+    callsEndWork = work
+    queue.asyncAfter(deadline: .now() + 20, execute: work)
     setConnection(store.pairing == nil ? .unpaired : .disconnected)
     scheduleReconnect()
   }
@@ -229,6 +261,76 @@ final class BridgeClient {
     let work = DispatchWorkItem { [weak self] in self?.connect() }
     reconnectWork = work
     queue.asyncAfter(deadline: .now() + 3, execute: work)
+  }
+
+  // MARK: Call audio
+
+  private func attachAudio(input: InputStream, output: OutputStream) {
+    guard let session else { return }
+    audioPump?.close()
+    let crypto = AudioChannelCrypto(session: session)
+    let pump = StreamPump(input: input, output: output)
+    pump.onData = { [weak self] data in self?.queue.async { self?.receivedAudio(data) } }
+    pump.onClose = { [weak self] _ in
+      self?.queue.async {
+        guard let self, self.audioPump === pump else { return }
+        self.log("audio: channel closed")
+        self.audioPump = nil
+        self.audioCrypto = nil
+        self.ble?.audioChannelClosed()
+      }
+    }
+    audioPump = pump
+    audioCrypto = crypto
+    audioReader = FrameReader()
+    pump.start()
+    sendAudio(.hello)
+    if calls.audio.isPlaying { sendAudio(.start) }
+    calls.audio.onPlayingChanged = { [weak self] playing in
+      self?.queue.async {
+        guard let self else { return }
+        self.audioPackets = 0
+        self.sendAudio(playing ? .start : .stop)
+      }
+    }
+  }
+
+  private func sendAudio(_ kind: AudioFrameKind) {
+    guard let pump = audioPump, let crypto = audioCrypto else { return }
+    var body = Data()
+    if kind == .start {
+      // Codec 1 (Opus), 16 kHz, 20 ms frames.
+      body.append(1)
+      withUnsafeBytes(of: UInt32(16_000).bigEndian) { body.append(contentsOf: $0) }
+      withUnsafeBytes(of: UInt16(20).bigEndian) { body.append(contentsOf: $0) }
+    }
+    do { pump.write(try Framing.encode(try crypto.seal(kind: kind, payload: body))) } catch { log("audio: send failed \(error)") }
+  }
+
+  private func receivedAudio(_ chunk: Data) {
+    guard let crypto = audioCrypto else { return }
+    do {
+      for frame in try audioReader.feed(chunk) {
+        guard let f = try? crypto.open(frame), f.kind == .opus else { continue }
+        guard let decoder = opus else {
+          if audioPackets == 0 { log("audio: no Opus decoder") }
+          audioPackets += 1
+          continue
+        }
+        let samples = decoder.decode(f.payload)
+        if audioPackets == 0 { log("audio: first packet (\(f.payload.count) bytes -> \(samples.count) samples)") }
+        audioPackets += 1
+        for s in samples where s != Int16.min && abs(s) > audioStatPeak { audioStatPeak = abs(s) }
+        if audioPackets % 250 == 0 {
+          log("audio: 5 s received, decoded peak \(audioStatPeak); \(calls.audio.stats())")
+          audioStatPeak = 0
+          ble?.readRssi()
+        }
+        calls.audio.enqueue(samples)
+      }
+    } catch {
+      log("audio: bad frame \(error)")
+    }
   }
 
   // MARK: Receive
@@ -247,7 +349,10 @@ final class BridgeClient {
             pairingSecret = nil
           }
           log("session: established")
+          callsEndWork?.cancel()
+          callsEndWork = nil
           setConnection(.connected)
+          ble?.openAudioChannel()
           // The gateway relays calls only after the client's first envelope.
           send(.ping)
           requestSync()
@@ -461,6 +566,10 @@ final class BridgeClient {
 
   func stateDictionary() -> [String: Any] {
     var d: [String: Any] = ["connection": connection.rawValue, "data": DataPrefs.dictionary]
+    if var call = calls.current {
+      if call.name == nil { call.name = displayName(for: call.number) }
+      d["call"] = call.dictionary
+    }
     if let p = store.pairing { d["gatewayName"] = p.gatewayName; d["paired"] = p.confirmed }
     return d
   }

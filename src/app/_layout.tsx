@@ -29,6 +29,10 @@ export default function RootLayout() {
           options={{ presentation: 'formSheet', headerShown: true, title: t.messages.newMessage }}
         />
         <Stack.Screen
+          name="call"
+          options={{ presentation: 'fullScreenModal', gestureEnabled: false, animation: 'fade' }}
+        />
+        <Stack.Screen
           name="pair"
           options={{ presentation: 'modal', headerShown: true, title: t.settings.pair }}
         />
