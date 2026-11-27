@@ -44,6 +44,7 @@ internal object VectorGenerator {
         "pairing" to pairing(),
         "handshake" to handshake(),
         "envelopes" to envelopes(),
+        "audio" to audio(),
         "messages" to messages(),
     )
 
@@ -487,6 +488,168 @@ internal object VectorGenerator {
         }
 
         return Json.obj("valid" to valid, "sequences" to sequences)
+    }
+
+    // ---------------------------------------------------------------- audio
+
+    private fun audio(): Json.Obj {
+        val sessions = handshake().objs("sessions")
+        val keys = sessions.map { s ->
+            val c2g = s.hex("clientToGatewayKey")
+            val g2c = s.hex("gatewayToClientKey")
+            val hash = s.hex("handshakeHash")
+            val (audioC2g, audioG2c) = AudioChannelCrypto.deriveKeys(c2g, g2c, hash)
+            // Recompute from the primitives so a mistake shared by both ports cannot hide here.
+            val ikm = concat(c2g, g2c)
+            check(audioC2g.contentEquals(Crypto.hkdf(ikm, hash, "phonebridge audio v1 c2g".toByteArray(Charsets.US_ASCII), 32)))
+            check(audioG2c.contentEquals(Crypto.hkdf(ikm, hash, "phonebridge audio v1 g2c".toByteArray(Charsets.US_ASCII), 32)))
+            check(!audioC2g.contentEquals(audioG2c) && !audioC2g.contentEquals(c2g) && !audioG2c.contentEquals(g2c))
+            Json.obj(
+                "name" to s.str("name"),
+                "handshakeHash" to hash,
+                "clientToGatewayKey" to c2g,
+                "gatewayToClientKey" to g2c,
+                "audioClientToGatewayKey" to audioC2g,
+                "audioGatewayToClientKey" to audioG2c,
+            )
+        }
+
+        val pairing = keys.first()
+        val ac2g = pairing.hex("audioClientToGatewayKey")
+        val ag2c = pairing.hex("audioGatewayToClientKey")
+        val c = Direction.clientToGateway
+        val g = Direction.gatewayToClient
+        fun sender(dir: Direction) = if (dir == c) Role.client else Role.gateway
+        fun receiver(dir: Direction) = if (dir == c) Role.gateway else Role.client
+        fun keyFor(dir: Direction) = if (dir == c) ac2g else ag2c
+
+        // Header and nonce built by hand, not with the class, then sealed with the raw primitive.
+        fun expectedNonce(dir: Direction, seq: Long): ByteArray =
+            concat(byteArrayOf((if (dir == c) 0x01 else 0x02).toByte(), 0, 0, 0), ByteArray(8).also { writeU64(it, 0, seq) })
+        fun expectedFrame(key: ByteArray, dir: Direction, seq: Long, kindCode: Int, payload: ByteArray): ByteArray {
+            val header = concat(byteArrayOf(1, kindCode.toByte()), ByteArray(8).also { writeU64(it, 0, seq) })
+            return concat(header, Crypto.aesGcmSeal(key, expectedNonce(dir, seq), header, payload))
+        }
+        check(expectedNonce(c, 0).toHex() == "010000000000000000000000")
+        check(expectedNonce(g, 1L shl 32).toHex() == "020000000000000100000000")
+        check(AudioChannelCrypto.nonce(c, 0).contentEquals(expectedNonce(c, 0)))
+
+        fun seal(dir: Direction, seq: Long, kind: AudioFrameKind, payload: ByteArray): ByteArray {
+            val frame = AudioChannelCrypto(sender(dir), ac2g, ag2c, seq).seal(kind, payload)
+            check(frame.contentEquals(expectedFrame(keyFor(dir), dir, seq, kind.code, payload)))
+            return frame
+        }
+        fun sealRawKind(dir: Direction, seq: Long, kindCode: Int, payload: ByteArray): ByteArray =
+            AudioChannelCrypto(sender(dir), ac2g, ag2c, seq).sealRawKind(kindCode, payload)
+                .also { check(it.contentEquals(expectedFrame(keyFor(dir), dir, seq, kindCode, payload))) }
+
+        val start16k = "0100003e800014".hexToBytes() // Opus, 16000 Hz, 20 ms
+        val start24k = "0100005dc00014".hexToBytes() // Opus, 24000 Hz, 20 ms
+        val opusA = label("opus packet a").copyOf(40) // Stand-ins: the crypto never parses Opus.
+        val opusB = concat(label("opus packet b"), label("opus packet c")).copyOf(61)
+
+        data class ValidCase(val name: String, val dir: Direction, val seq: Long, val kind: AudioFrameKind, val payload: ByteArray)
+        val validCases = listOf(
+            ValidCase("clientToGatewayHello", c, 0, AudioFrameKind.HELLO, ByteArray(0)),
+            ValidCase("clientToGatewayStart", c, 1, AudioFrameKind.START, start16k),
+            ValidCase("clientToGatewayOpus", c, 2, AudioFrameKind.OPUS, opusA),
+            ValidCase("clientToGatewayStop", c, 3, AudioFrameKind.STOP, ByteArray(0)),
+            ValidCase("clientToGatewayOpusSeq2pow63", c, Long.MIN_VALUE, AudioFrameKind.OPUS, opusB),
+            ValidCase("clientToGatewayStopMaxSeq", c, -1L, AudioFrameKind.STOP, ByteArray(0)),
+            ValidCase("gatewayToClientHello", g, 0, AudioFrameKind.HELLO, ByteArray(0)),
+            ValidCase("gatewayToClientStart", g, 1, AudioFrameKind.START, start24k),
+            ValidCase("gatewayToClientOpus", g, 2, AudioFrameKind.OPUS, opusB),
+            ValidCase("gatewayToClientStop", g, 3, AudioFrameKind.STOP, ByteArray(0)),
+            ValidCase("gatewayToClientOpusSeq2pow32", g, 1L shl 32, AudioFrameKind.OPUS, opusA),
+        )
+        val valid = validCases.map { v ->
+            val frame = seal(v.dir, v.seq, v.kind, v.payload)
+            check(AudioChannelCrypto(receiver(v.dir), ac2g, ag2c).open(frame) == AudioFrame(v.kind, v.seq, v.payload))
+            Json.obj(
+                "name" to v.name,
+                "audioClientToGatewayKey" to ac2g,
+                "audioGatewayToClientKey" to ag2c,
+                "direction" to v.dir.name,
+                "seq" to java.lang.Long.toUnsignedString(v.seq),
+                "kind" to v.kind.code,
+                "payload" to v.payload,
+                "nonce" to expectedNonce(v.dir, v.seq),
+                "frame" to frame,
+            )
+        }
+
+        val f0 = seal(c, 0, AudioFrameKind.HELLO, ByteArray(0))
+        val f1 = seal(c, 1, AudioFrameKind.START, start16k)
+        val f1b = seal(c, 1, AudioFrameKind.OPUS, opusA)
+        val f3 = seal(c, 3, AudioFrameKind.OPUS, opusA)
+        val f5 = seal(c, 5, AudioFrameKind.OPUS, opusB)
+        val f7 = seal(c, 7, AudioFrameKind.OPUS, opusA)
+        val f8 = seal(c, 8, AudioFrameKind.STOP, ByteArray(0))
+        val unknownKind = sealRawKind(c, 2, 5, opusA)
+        val sameSeqAfterUnknown = seal(c, 2, AudioFrameKind.OPUS, opusA)
+        val reflected = seal(g, 0, AudioFrameKind.HELLO, ByteArray(0))
+        val controlKey = expectedFrame(pairing.hex("clientToGatewayKey"), c, 0, AudioFrameKind.HELLO.code, ByteArray(0))
+        val g0 = seal(g, 0, AudioFrameKind.START, start24k)
+        val g1 = seal(g, 1, AudioFrameKind.OPUS, opusB)
+
+        fun ok(frame: ByteArray, kind: AudioFrameKind, seq: Long, payload: ByteArray) = Json.obj(
+            "frame" to frame, "kind" to kind.code, "seq" to java.lang.Long.toUnsignedString(seq), "payload" to payload,
+        )
+        fun fail(frame: ByteArray, error: String) = Json.obj("frame" to frame, "error" to error)
+        val okF0 = ok(f0, AudioFrameKind.HELLO, 0, ByteArray(0))
+        val okF1 = ok(f1, AudioFrameKind.START, 1, start16k)
+
+        val sequences = listOf(
+            Triple("replaySameFrame", c, listOf(okF0, fail(f0, "replay"))),
+            Triple("olderSeqAfterNewer", c, listOf(ok(f5, AudioFrameKind.OPUS, 5, opusB), fail(f3, "replay"))),
+            Triple("sameSeqDifferentContent", c, listOf(okF1, fail(f1b, "replay"))),
+            Triple("gapsAllowed", c, listOf(okF0, ok(f7, AudioFrameKind.OPUS, 7, opusA), ok(f8, AudioFrameKind.STOP, 8, ByteArray(0)))),
+            Triple("tamperedTagThenValid", c, listOf(fail(flip(f0, f0.size - 1), "authenticationFailed"), okF0)),
+            Triple("tamperedPayloadThenValid", c, listOf(fail(flip(f1, 10), "authenticationFailed"), okF1)),
+            Triple("tamperedKindThenValid", c, listOf(fail(withByte(f1, 1, AudioFrameKind.OPUS.code), "authenticationFailed"), okF1)),
+            Triple("tamperedSeqThenValid", c, listOf(fail(withByte(f0, 9, 9), "authenticationFailed"), okF0)),
+            Triple("reflectedGatewayFrame", c, listOf(fail(reflected, "authenticationFailed"))),
+            Triple("controlKeyIsNotAudioKey", c, listOf(fail(controlKey, "authenticationFailed"))),
+            Triple("unsupportedVersion", c, listOf(fail(withByte(f0, 0, 2), "unsupportedVersion"))),
+            Triple("truncated", c, listOf(fail(f0.copyOf(25), "truncated"))),
+            Triple("truncatedCheckedBeforeVersion", c, listOf(fail(withByte(f0, 0, 2).copyOf(25), "truncated"))),
+            Triple(
+                "replayCheckedBeforeTag",
+                c,
+                listOf(ok(f5, AudioFrameKind.OPUS, 5, opusB), fail(flip(f3, f3.size - 1), "replay")),
+            ),
+            Triple(
+                "authenticUnknownKindUsesSeq",
+                c,
+                listOf(fail(unknownKind, "invalidKind"), fail(sameSeqAfterUnknown, "replay"), ok(f3, AudioFrameKind.OPUS, 3, opusA)),
+            ),
+            Triple(
+                "gatewayToClientReplay",
+                g,
+                listOf(ok(g0, AudioFrameKind.START, 0, start24k), ok(g1, AudioFrameKind.OPUS, 1, opusB), fail(g0, "replay")),
+            ),
+        ).map { (name, dir, steps) ->
+            val opener = AudioChannelCrypto(receiver(dir), ac2g, ag2c)
+            for (step in steps) {
+                val actual = try {
+                    val frame = opener.open(step.hex("frame"))
+                    check(frame == AudioFrame(AudioFrameKind.fromCode(step.int("kind"))!!, step.u64("seq"), step.hex("payload")))
+                    "ok"
+                } catch (e: EnvelopeException) {
+                    e.code
+                }
+                check(actual == (step.optStr("error") ?: "ok")) { "audio sequence $name: got $actual" }
+            }
+            Json.obj(
+                "name" to name,
+                "audioClientToGatewayKey" to ac2g,
+                "audioGatewayToClientKey" to ag2c,
+                "direction" to dir.name,
+                "steps" to steps,
+            )
+        }
+
+        return Json.obj("keys" to keys, "valid" to valid, "sequences" to sequences)
     }
 
     // ---------------------------------------------------------------- messages

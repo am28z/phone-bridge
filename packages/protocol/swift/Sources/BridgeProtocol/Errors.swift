@@ -80,7 +80,8 @@ public enum HandshakeError: BridgeProtocolError, Equatable, Sendable {
     }
 }
 
-/// Envelope errors.
+/// Envelope and audio frame errors. `invalidKind` comes only from `AudioChannelCrypto`,
+/// and `unsupportedFlags` only from envelopes. For an audio frame, `replay` carries seq values.
 public enum EnvelopeError: BridgeProtocolError, Equatable, Sendable {
     case truncated
     case unsupportedVersion(UInt8)
@@ -89,6 +90,8 @@ public enum EnvelopeError: BridgeProtocolError, Equatable, Sendable {
     case unsupportedFlags(UInt8)
     case plaintextTooLarge(length: Int)
     case counterExhausted
+    /// An authentic audio frame whose kind byte version 1 does not define.
+    case invalidKind(UInt8)
 
     public var code: String {
         switch self {
@@ -99,6 +102,7 @@ public enum EnvelopeError: BridgeProtocolError, Equatable, Sendable {
         case .unsupportedFlags: return "unsupportedFlags"
         case .plaintextTooLarge: return "plaintextTooLarge"
         case .counterExhausted: return "counterExhausted"
+        case .invalidKind: return "invalidKind"
         }
     }
 }

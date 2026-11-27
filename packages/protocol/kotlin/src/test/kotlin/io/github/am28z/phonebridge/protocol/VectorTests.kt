@@ -247,6 +247,89 @@ class VectorTests {
         }
     }
 
+    // Audio
+
+    private fun senderRole(dir: Direction) = if (dir == Direction.clientToGateway) Role.client else Role.gateway
+    private fun receiverRole(dir: Direction) = if (dir == Direction.clientToGateway) Role.gateway else Role.client
+    private fun audioCrypto(c: Json.Obj, role: Role, nextSeq: Long = 0L) =
+        AudioChannelCrypto(role, c.hex("audioClientToGatewayKey"), c.hex("audioGatewayToClientKey"), nextSeq)
+    private fun audioFrame(c: Json.Obj) =
+        AudioFrame(AudioFrameKind.fromCode(c.int("kind")) ?: error("bad kind"), c.u64("seq"), c.hex("payload"))
+
+    /** Runs the `handshake.sessions` entry [name] and returns the live (client, gateway) sessions. */
+    private fun liveSessions(name: String): Pair<SecureSession, SecureSession> {
+        val c = list("handshake.sessions").first { it.str("name") == name }
+        val clientStatic = X25519KeyPair.fromPrivateKey(c.hex("clientStaticPrivateKey"))
+        val gatewayStatic = X25519KeyPair.fromPrivateKey(c.hex("gatewayStaticPrivateKey"))
+        val client = ClientHandshake(clientStatic, gatewayStatic.publicKey, auth(c), X25519KeyPair.fromPrivateKey(c.hex("clientEphemeralPrivateKey")))
+        val secret = if (c.has("pairingSecret")) c.hex("pairingSecret") else null
+        val result = GatewayHandshake(gatewayStatic, X25519KeyPair.fromPrivateKey(c.hex("gatewayEphemeralPrivateKey")))
+            .respond(client.hello, secret) { it.contentEquals(clientStatic.publicKey) }
+        return client.finish(result.response) to result.session
+    }
+
+    @Test
+    fun audioKeys() {
+        var checkedFrames = 0
+        for (c in list("audio.keys")) {
+            val name = c.str("name")
+            val (c2g, g2c) = AudioChannelCrypto.deriveKeys(c.hex("clientToGatewayKey"), c.hex("gatewayToClientKey"), c.hex("handshakeHash"))
+            assertEquals(c.str("audioClientToGatewayKey"), c2g.toHex(), "$name c2g")
+            assertEquals(c.str("audioGatewayToClientKey"), g2c.toHex(), "$name g2c")
+
+            // The session constructor reaches the same keys from a live session, for both roles.
+            val (clientSession, gatewaySession) = liveSessions(name)
+            assertEquals(c.str("handshakeHash"), clientSession.handshakeHash.toHex(), name)
+            val hello = AudioChannelCrypto(clientSession).seal(AudioFrameKind.HELLO, ByteArray(0))
+            assertEquals(audioCrypto(c, Role.client).seal(AudioFrameKind.HELLO, ByteArray(0)).toHex(), hello.toHex(), name)
+            assertEquals(AudioFrame(AudioFrameKind.HELLO, 0, ByteArray(0)), AudioChannelCrypto(gatewaySession).open(hello), name)
+            val stop = AudioChannelCrypto(gatewaySession).seal(AudioFrameKind.STOP, ByteArray(0))
+            assertEquals(audioCrypto(c, Role.gateway).seal(AudioFrameKind.STOP, ByteArray(0)).toHex(), stop.toHex(), name)
+            assertEquals(AudioFrame(AudioFrameKind.STOP, 0, ByteArray(0)), AudioChannelCrypto(clientSession).open(stop), name)
+
+            // A fresh session's first frame in each direction matches the vector bytes.
+            for (v in list("audio.valid").filter { it.str("seq") == "0" && it.str("audioClientToGatewayKey") == c.str("audioClientToGatewayKey") }) {
+                val (client, gateway) = liveSessions(name)
+                val dir = direction(v)
+                val (sender, receiver) = if (dir == Direction.clientToGateway) client to gateway else gateway to client
+                val frame = AudioChannelCrypto(sender).seal(audioFrame(v).kind, v.hex("payload"))
+                assertEquals(v.str("frame"), frame.toHex(), "$name ${v.str("name")}")
+                assertEquals(audioFrame(v), AudioChannelCrypto(receiver).open(frame), "$name ${v.str("name")}")
+                checkedFrames++
+            }
+        }
+        assertTrue(checkedFrames >= 2, "no audio.valid frame at seq 0 for a session's keys")
+    }
+
+    @Test
+    fun audioValid() {
+        for (c in list("audio.valid")) {
+            val name = c.str("name")
+            val dir = direction(c)
+            val expected = audioFrame(c)
+            assertEquals(c.str("nonce"), AudioChannelCrypto.nonce(dir, expected.seq).toHex(), "$name nonce")
+            val frame = audioCrypto(c, senderRole(dir), expected.seq).seal(expected.kind, expected.payload)
+            assertEquals(c.str("frame"), frame.toHex(), name)
+            assertEquals(expected, audioCrypto(c, receiverRole(dir)).open(c.hex("frame")), name)
+        }
+    }
+
+    @Test
+    fun audioSequences() {
+        for (c in list("audio.sequences")) {
+            val opener = audioCrypto(c, receiverRole(direction(c)))
+            c.objs("steps").forEachIndexed { i, step ->
+                val label = "${c.str("name")} step $i"
+                val error = step.optStr("error")
+                if (error == null) {
+                    assertEquals(audioFrame(step), opener.open(step.hex("frame")), label)
+                } else {
+                    assertEquals(error, errorCode<EnvelopeException>(label) { opener.open(step.hex("frame")) }, label)
+                }
+            }
+        }
+    }
+
     // Messages
 
     @Test
@@ -287,7 +370,8 @@ class VectorTests {
             "primitives.varint", "primitives.int64", "primitives.invalidVarint", "primitives.x25519", "primitives.hkdf",
             "framing.valid", "framing.invalid", "pairing.valid", "pairing.parseOnly", "pairing.invalid",
             "handshake.sessions", "handshake.gatewayFailures", "handshake.clientFailures",
-            "envelopes.valid", "envelopes.sequences", "messages.valid", "messages.decodeOnly", "messages.invalid",
+            "envelopes.valid", "envelopes.sequences", "audio.keys", "audio.valid", "audio.sequences",
+            "messages.valid", "messages.decodeOnly", "messages.invalid",
         )) {
             assertTrue(list(path).isNotEmpty(), "$path is empty")
         }

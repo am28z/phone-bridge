@@ -338,4 +338,116 @@ final class UnitTests: XCTestCase {
         XCTAssertEqual(opened.count, 200)
         for (i, e) in sealed.enumerated() { XCTAssertEqual(try gateway.open(e), Data("c\(i)".utf8)) }
     }
+
+    // MARK: Audio channel
+
+    func testAudioRoundTripWithoutTouchingControlCounters() throws {
+        let (clientSession, gatewaySession) = try pair()
+        let client = AudioChannelCrypto(session: clientSession)
+        let gateway = AudioChannelCrypto(session: gatewaySession)
+        let start = Data([0x01, 0x00, 0x00, 0x3e, 0x80, 0x00, 0x14])
+        let opus = Data((0..<80).map { UInt8($0) })
+        let sent: [(AudioFrameKind, Data)] = [(.hello, Data()), (.start, start), (.opus, opus), (.stop, Data())]
+        for (i, (kind, payload)) in sent.enumerated() {
+            let frame = try client.seal(kind: kind, payload: payload)
+            XCTAssertEqual(frame.count, AudioChannelCrypto.headerLength + payload.count + ProtocolConstants.tagLength)
+            XCTAssertEqual(try gateway.open(frame), AudioFrame(kind: kind, seq: UInt64(i), payload: payload))
+        }
+        XCTAssertEqual(try client.open(gateway.seal(kind: .opus, payload: opus)), AudioFrame(kind: .opus, seq: 0, payload: opus))
+
+        // A side cannot open its own frames, and the control channel still starts at counter 0.
+        let own = try client.seal(kind: .opus, payload: opus)
+        assertThrowsCode("authenticationFailed", "own frame") { try client.open(own) }
+        XCTAssertEqual(try clientSession.seal(Message.ping)[2..<10], Data(count: 8))
+        XCTAssertEqual(try gatewaySession.seal(Message.pong)[2..<10], Data(count: 8))
+        XCTAssertEqual(try gatewaySession.openMessage(clientSession.seal(Message.ping)), .ping)
+    }
+
+    func testAudioSeqBelongsToTheSession() throws {
+        let (clientSession, gatewaySession) = try pair()
+        // First audio channel.
+        let hello1 = try AudioChannelCrypto(session: clientSession).seal(kind: .hello, payload: Data())
+        XCTAssertEqual(try AudioChannelCrypto(session: gatewaySession).open(hello1), AudioFrame(kind: .hello, seq: 0, payload: Data()))
+
+        // The audio channel reopens: new instances, same session. The seq continues, so no nonce repeats,
+        // a captured HELLO cannot bind the new channel, and a fresh HELLO can.
+        let client2 = AudioChannelCrypto(session: clientSession)
+        let gateway2 = AudioChannelCrypto(session: gatewaySession)
+        assertThrowsCode("replay", "captured hello") { try gateway2.open(hello1) }
+        let hello2 = try client2.seal(kind: .hello, payload: Data())
+        XCTAssertEqual(hello2[2..<10], Data([0, 0, 0, 0, 0, 0, 0, 1]))
+        XCTAssertEqual(try gateway2.open(hello2), AudioFrame(kind: .hello, seq: 1, payload: Data()))
+        let down = try gateway2.seal(kind: .opus, payload: Data("x".utf8))
+        XCTAssertEqual(try client2.open(down), AudioFrame(kind: .opus, seq: 0, payload: Data("x".utf8)))
+
+        // Instances built from raw keys own their state and start at 0.
+        let keys = AudioChannelCrypto.deriveKeys(clientToGatewayKey: clientSession.clientToGatewayKey,
+                                                 gatewayToClientKey: clientSession.gatewayToClientKey,
+                                                 handshakeHash: clientSession.handshakeHash)
+        let raw = AudioChannelCrypto(role: .client, audioClientToGatewayKey: keys.clientToGateway,
+                                     audioGatewayToClientKey: keys.gatewayToClient)
+        XCTAssertEqual(try raw.seal(kind: .hello, payload: Data()), hello1)
+    }
+
+    func testAudioHelloForAnotherSessionChangesNothing() throws {
+        let a = try pair()
+        let b = try pair()
+        let helloA = try AudioChannelCrypto(session: a.client).seal(kind: .hello, payload: Data())
+        // The gateway tries each live session in turn, as AudioRelay.bind does.
+        assertThrowsCode("authenticationFailed", "other session") { try AudioChannelCrypto(session: b.gateway).open(helloA) }
+        XCTAssertEqual(try AudioChannelCrypto(session: a.gateway).open(helloA), AudioFrame(kind: .hello, seq: 0, payload: Data()))
+        // The failed attempt did not move session B's last seq: B's own seq 0 still opens.
+        let helloB = try AudioChannelCrypto(session: b.client).seal(kind: .hello, payload: Data())
+        XCTAssertEqual(try AudioChannelCrypto(session: b.gateway).open(helloB), AudioFrame(kind: .hello, seq: 0, payload: Data()))
+    }
+
+    func testAudioLimitsAndExhaustion() throws {
+        let (clientSession, gatewaySession) = try pair()
+        let client = AudioChannelCrypto(session: clientSession)
+        let frame = try client.seal(kind: .opus, payload: Data(count: AudioChannelCrypto.maxPayload))
+        XCTAssertEqual(frame.count, ProtocolConstants.maxFramePayload)
+        XCTAssertNoThrow(try Framing.encode(frame))
+        assertThrowsCode("plaintextTooLarge", "too large") {
+            try client.seal(kind: .opus, payload: Data(count: AudioChannelCrypto.maxPayload + 1))
+        }
+        XCTAssertEqual(try AudioChannelCrypto(session: gatewaySession).open(frame).kind, .opus)
+
+        let key = Data(repeating: 7, count: 32)
+        let sealer = AudioChannelCrypto(role: .client, audioClientToGatewayKey: key, audioGatewayToClientKey: key,
+                                        nextSeq: UInt64.max - 1)
+        let opener = AudioChannelCrypto(role: .gateway, audioClientToGatewayKey: key, audioGatewayToClientKey: key)
+        XCTAssertEqual(try opener.open(sealer.seal(kind: .opus, payload: Data())).seq, UInt64.max - 1)
+        let last = try sealer.seal(kind: .stop, payload: Data())
+        XCTAssertEqual(last[2..<10], Data(repeating: 0xff, count: 8))
+        XCTAssertEqual(try opener.open(last).seq, UInt64.max)
+        assertThrowsCode("counterExhausted", "after max") { try sealer.seal(kind: .opus, payload: Data()) }
+        XCTAssertNil(AudioFrameKind(rawValue: 0))
+        XCTAssertEqual(AudioFrameKind(rawValue: 4), .hello)
+    }
+
+    func testAudioConcurrentSealAndOpen() throws {
+        let (clientSession, gatewaySession) = try pair()
+        let client = AudioChannelCrypto(session: clientSession)
+        let gateway = AudioChannelCrypto(session: gatewaySession)
+        let incoming = try (0..<500).map { try gateway.seal(kind: .opus, payload: Data("g\($0)".utf8)) }
+        let group = DispatchGroup()
+        nonisolated(unsafe) var sealed: [Data] = []
+        nonisolated(unsafe) var opened: [AudioFrame] = []
+        group.enter()
+        DispatchQueue.global().async {
+            sealed = (0..<500).compactMap { try? client.seal(kind: .opus, payload: Data("c\($0)".utf8)) }
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global().async {
+            opened = incoming.compactMap { try? client.open($0) }
+            group.leave()
+        }
+        group.wait()
+        XCTAssertEqual(sealed.count, 500)
+        XCTAssertEqual(opened.map(\.seq), (0..<500).map { UInt64($0) })
+        for (i, f) in sealed.enumerated() {
+            XCTAssertEqual(try gateway.open(f), AudioFrame(kind: .opus, seq: UInt64(i), payload: Data("c\(i)".utf8)))
+        }
+    }
 }

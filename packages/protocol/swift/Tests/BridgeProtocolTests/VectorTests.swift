@@ -278,6 +278,121 @@ final class VectorTests: XCTestCase {
         }
     }
 
+    // MARK: - Audio
+
+    private func senderRole(_ dir: Direction) -> SecureSession.Role { dir == .clientToGateway ? .client : .gateway }
+    private func receiverRole(_ dir: Direction) -> SecureSession.Role { dir == .clientToGateway ? .gateway : .client }
+
+    private func audioCrypto(_ c: J, role: SecureSession.Role, nextSeq: UInt64 = 0) throws -> AudioChannelCrypto {
+        AudioChannelCrypto(role: role, audioClientToGatewayKey: try c["audioClientToGatewayKey"].data(),
+                           audioGatewayToClientKey: try c["audioGatewayToClientKey"].data(), nextSeq: nextSeq)
+    }
+
+    private func audioFrame(_ c: J) throws -> AudioFrame {
+        let code = try c["kind"].int()
+        guard let byte = UInt8(exactly: code), let kind = AudioFrameKind(rawValue: byte) else {
+            throw VectorError("\(c.path): bad audio kind \(code)")
+        }
+        return AudioFrame(kind: kind, seq: try c["seq"].uint64(), payload: try c["payload"].data())
+    }
+
+    /// Runs the `handshake.sessions` entry `name` and returns the live sessions.
+    private func liveSessions(_ name: String) throws -> (client: SecureSession, gateway: SecureSession) {
+        guard let c = try v["handshake"]["sessions"].array().first(where: { (try? $0["name"].string()) == name }) else {
+            throw VectorError("no handshake session \(name)")
+        }
+        let clientStatic = try X25519KeyPair(privateKey: c["clientStaticPrivateKey"].data())
+        let gatewayStatic = try X25519KeyPair(privateKey: c["gatewayStaticPrivateKey"].data())
+        let client = try ClientHandshake(
+            clientStaticKey: clientStatic,
+            gatewayStaticPublicKey: gatewayStatic.publicKey,
+            auth: try auth(c),
+            ephemeralKey: try X25519KeyPair(privateKey: c["clientEphemeralPrivateKey"].data())
+        )
+        let result = try GatewayHandshake(
+            gatewayStaticKey: gatewayStatic,
+            ephemeralKey: try X25519KeyPair(privateKey: c["gatewayEphemeralPrivateKey"].data())
+        ).respond(to: client.hello, pairingSecret: try c["pairingSecret"].optionalData(),
+                  isTrustedClient: { $0 == clientStatic.publicKey })
+        return (try client.finish(response: result.response), result.session)
+    }
+
+    func testAudioKeys() throws {
+        let keys = try v["audio"]["keys"].array()
+        XCTAssertFalse(keys.isEmpty)
+        var checkedFrames = 0
+        for c in keys {
+            let name = try c["name"].string()
+            let derived = AudioChannelCrypto.deriveKeys(
+                clientToGatewayKey: try c["clientToGatewayKey"].data(),
+                gatewayToClientKey: try c["gatewayToClientKey"].data(),
+                handshakeHash: try c["handshakeHash"].data()
+            )
+            XCTAssertEqual(derived.clientToGateway, try c["audioClientToGatewayKey"].data(), "\(name) c2g")
+            XCTAssertEqual(derived.gatewayToClient, try c["audioGatewayToClientKey"].data(), "\(name) g2c")
+
+            // init(session:) reaches the same keys from a live session, for both roles.
+            let live = try liveSessions(name)
+            XCTAssertEqual(live.client.handshakeHash, try c["handshakeHash"].data(), name)
+            let hello = try AudioChannelCrypto(session: live.client).seal(kind: .hello, payload: Data())
+            XCTAssertEqual(hello, try audioCrypto(c, role: .client).seal(kind: .hello, payload: Data()), name)
+            XCTAssertEqual(try AudioChannelCrypto(session: live.gateway).open(hello), AudioFrame(kind: .hello, seq: 0, payload: Data()), name)
+            let stop = try AudioChannelCrypto(session: live.gateway).seal(kind: .stop, payload: Data())
+            XCTAssertEqual(stop, try audioCrypto(c, role: .gateway).seal(kind: .stop, payload: Data()), name)
+            XCTAssertEqual(try AudioChannelCrypto(session: live.client).open(stop), AudioFrame(kind: .stop, seq: 0, payload: Data()), name)
+
+            // A fresh session's first frame in each direction matches the vector bytes.
+            let audioC2g = try c["audioClientToGatewayKey"].string()
+            for f in try v["audio"]["valid"].array() {
+                guard try f["seq"].string() == "0", try f["audioClientToGatewayKey"].string() == audioC2g else { continue }
+                let label = "\(name) \(try f["name"].string())"
+                let sessions = try liveSessions(name)
+                let dir = try direction(f["direction"])
+                let (sender, receiver) = dir == .clientToGateway ? (sessions.client, sessions.gateway) : (sessions.gateway, sessions.client)
+                let expected = try audioFrame(f)
+                let frame = try AudioChannelCrypto(session: sender).seal(kind: expected.kind, payload: expected.payload)
+                XCTAssertEqual(Hex.encode(frame), try f["frame"].string(), label)
+                XCTAssertEqual(try AudioChannelCrypto(session: receiver).open(frame), expected, label)
+                checkedFrames += 1
+            }
+        }
+        XCTAssertGreaterThanOrEqual(checkedFrames, 2, "no audio.valid frame at seq 0 for a session's keys")
+    }
+
+    func testAudioValid() throws {
+        let cases = try v["audio"]["valid"].array()
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = try c["name"].string()
+            let dir = try direction(c["direction"])
+            let expected = try audioFrame(c)
+            XCTAssertEqual(Data(AudioChannelCrypto.nonce(direction: dir, seq: expected.seq)), try c["nonce"].data(), "\(name) nonce")
+            let frame = try audioCrypto(c, role: senderRole(dir), nextSeq: expected.seq).seal(kind: expected.kind, payload: expected.payload)
+            XCTAssertEqual(Hex.encode(frame), try c["frame"].string(), name)
+            XCTAssertEqual(try audioCrypto(c, role: receiverRole(dir)).open(c["frame"].data()), expected, name)
+            // Opening from a slice whose indices do not start at 0.
+            let padded = Data([0xEE]) + (try c["frame"].data())
+            XCTAssertEqual(try audioCrypto(c, role: receiverRole(dir)).open(padded[1...]), expected, "\(name) slice")
+        }
+    }
+
+    func testAudioSequences() throws {
+        let cases = try v["audio"]["sequences"].array()
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = try c["name"].string()
+            let opener = try audioCrypto(c, role: receiverRole(try direction(c["direction"])))
+            for (i, step) in try c["steps"].array().enumerated() {
+                let frame = try step["frame"].data()
+                if step.has("error") {
+                    assertThrowsCode(try step["error"].string(), "\(name) step \(i)") { try opener.open(frame) }
+                } else {
+                    XCTAssertEqual(try opener.open(frame), try audioFrame(step), "\(name) step \(i)")
+                }
+            }
+        }
+    }
+
     // MARK: - Messages
 
     func testMessagesValid() throws {

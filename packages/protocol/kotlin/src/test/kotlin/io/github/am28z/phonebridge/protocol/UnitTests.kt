@@ -198,4 +198,121 @@ class UnitTests {
         assertNull(message.type)
         assertContentEquals(bytes, message.encode())
     }
+
+    // Audio channel
+
+    /** A fresh pair handshake with random keys. Returns (client, gateway) sessions. */
+    private fun liveSessions(): Pair<SecureSession, SecureSession> {
+        val gatewayStatic = X25519KeyPair.generate()
+        val clientStatic = X25519KeyPair.generate()
+        val secret = PairingPayload.generateSecret()
+        val client = ClientHandshake(clientStatic, gatewayStatic.publicKey, ClientAuth.Pairing(secret))
+        val result = GatewayHandshake(gatewayStatic).respond(client.hello, secret) { false }
+        return client.finish(result.response) to result.session
+    }
+
+    private val empty = ByteArray(0)
+
+    @Test
+    fun audioRoundTripsWithoutTouchingControlCounters() {
+        val (clientSession, gatewaySession) = liveSessions()
+        val client = AudioChannelCrypto(clientSession)
+        val gateway = AudioChannelCrypto(gatewaySession)
+        val start = "0100003e800014".hexToBytes()
+        val opus = ByteArray(80) { it.toByte() }
+        val sent = listOf(AudioFrameKind.HELLO to empty, AudioFrameKind.START to start, AudioFrameKind.OPUS to opus, AudioFrameKind.STOP to empty)
+        sent.forEachIndexed { i, (kind, payload) ->
+            val frame = client.seal(kind, payload)
+            assertEquals(AudioChannelCrypto.HEADER_LENGTH + payload.size + ProtocolConstants.TAG_LENGTH, frame.size)
+            assertEquals(AudioFrame(kind, i.toLong(), payload), gateway.open(frame))
+        }
+        assertEquals(AudioFrame(AudioFrameKind.OPUS, 0, opus), client.open(gateway.seal(AudioFrameKind.OPUS, opus)))
+
+        // A side cannot open its own frames, and the control channel still starts at counter 0.
+        val own = client.seal(AudioFrameKind.OPUS, opus)
+        assertEquals("authenticationFailed", assertFailsWith<EnvelopeException> { client.open(own) }.code)
+        assertEquals("0000000000000000", clientSession.seal(Message.Ping).copyOfRange(2, 10).toHex())
+        assertEquals("0000000000000000", gatewaySession.seal(Message.Pong).copyOfRange(2, 10).toHex())
+        assertEquals(Message.Ping, gatewaySession.openMessage(clientSession.seal(Message.Ping)))
+    }
+
+    @Test
+    fun audioSeqBelongsToTheSession() {
+        val (clientSession, gatewaySession) = liveSessions()
+        // First audio channel.
+        val hello1 = AudioChannelCrypto(clientSession).seal(AudioFrameKind.HELLO, empty)
+        assertEquals(AudioFrame(AudioFrameKind.HELLO, 0, empty), AudioChannelCrypto(gatewaySession).open(hello1))
+
+        // The audio channel reopens: new instances, same session. The seq continues, so no nonce repeats,
+        // a captured HELLO cannot bind the new channel, and a fresh HELLO can.
+        val client2 = AudioChannelCrypto(clientSession)
+        val gateway2 = AudioChannelCrypto(gatewaySession)
+        assertEquals("replay", assertFailsWith<EnvelopeException> { gateway2.open(hello1) }.code)
+        val hello2 = client2.seal(AudioFrameKind.HELLO, empty)
+        assertEquals("0000000000000001", hello2.copyOfRange(2, 10).toHex())
+        assertEquals(AudioFrame(AudioFrameKind.HELLO, 1, empty), gateway2.open(hello2))
+        val down = gateway2.seal(AudioFrameKind.OPUS, "x".toByteArray())
+        assertEquals(AudioFrame(AudioFrameKind.OPUS, 0, "x".toByteArray()), client2.open(down))
+
+        // Instances built from raw keys own their state and start at 0.
+        val (c2g, g2c) = AudioChannelCrypto.deriveKeys(clientSession.clientToGatewayKey, clientSession.gatewayToClientKey, clientSession.handshakeHash)
+        val raw = AudioChannelCrypto(Role.client, c2g, g2c)
+        assertContentEquals(hello1, raw.seal(AudioFrameKind.HELLO, empty))
+    }
+
+    @Test
+    fun audioHelloForAnotherSessionChangesNothing() {
+        val (clientA, gatewayA) = liveSessions()
+        val (clientB, gatewayB) = liveSessions()
+        val helloA = AudioChannelCrypto(clientA).seal(AudioFrameKind.HELLO, empty)
+        // The gateway tries each live session in turn, as AudioRelay.bind does.
+        assertEquals("authenticationFailed", assertFailsWith<EnvelopeException> { AudioChannelCrypto(gatewayB).open(helloA) }.code)
+        assertEquals(AudioFrame(AudioFrameKind.HELLO, 0, empty), AudioChannelCrypto(gatewayA).open(helloA))
+        // The failed attempt did not move session B's last seq: B's own seq 0 still opens.
+        val helloB = AudioChannelCrypto(clientB).seal(AudioFrameKind.HELLO, empty)
+        assertEquals(AudioFrame(AudioFrameKind.HELLO, 0, empty), AudioChannelCrypto(gatewayB).open(helloB))
+    }
+
+    @Test
+    fun audioLimitsAndExhaustion() {
+        val (clientSession, gatewaySession) = liveSessions()
+        val client = AudioChannelCrypto(clientSession)
+        val frame = client.seal(AudioFrameKind.OPUS, ByteArray(AudioChannelCrypto.MAX_PAYLOAD))
+        assertEquals(ProtocolConstants.MAX_FRAME_PAYLOAD, frame.size)
+        Framing.encode(frame)
+        assertEquals(
+            "plaintextTooLarge",
+            assertFailsWith<EnvelopeException> { client.seal(AudioFrameKind.OPUS, ByteArray(AudioChannelCrypto.MAX_PAYLOAD + 1)) }.code,
+        )
+        assertEquals(AudioFrameKind.OPUS, AudioChannelCrypto(gatewaySession).open(frame).kind)
+
+        val key = ByteArray(32) { 7 }
+        val sealer = AudioChannelCrypto(Role.client, key, key, -2L)
+        val opener = AudioChannelCrypto(Role.gateway, key, key)
+        assertEquals(-2L, opener.open(sealer.seal(AudioFrameKind.OPUS, empty)).seq)
+        val last = sealer.seal(AudioFrameKind.STOP, empty)
+        assertEquals("ffffffffffffffff", last.copyOfRange(2, 10).toHex())
+        assertEquals(-1L, opener.open(last).seq)
+        assertEquals("counterExhausted", assertFailsWith<EnvelopeException> { sealer.seal(AudioFrameKind.OPUS, empty) }.code)
+        assertEquals(null, AudioFrameKind.fromCode(0))
+        assertEquals(AudioFrameKind.HELLO, AudioFrameKind.fromCode(4))
+    }
+
+    @Test
+    fun audioSealAndOpenRunOnDifferentThreads() {
+        val (clientSession, gatewaySession) = liveSessions()
+        val client = AudioChannelCrypto(clientSession)
+        val gateway = AudioChannelCrypto(gatewaySession)
+        val inbound = (0 until 500).map { gateway.seal(AudioFrameKind.OPUS, "g$it".toByteArray()) }
+        val outbound = arrayOfNulls<ByteArray>(500)
+        val start = CountDownLatch(1)
+        var opened = 0
+        val opener = thread { start.await(); inbound.forEachIndexed { i, f -> assertEquals(i.toLong(), client.open(f).seq); opened++ } }
+        val sealer = thread { start.await(); for (i in 0 until 500) outbound[i] = client.seal(AudioFrameKind.OPUS, "c$i".toByteArray()) }
+        start.countDown()
+        opener.join()
+        sealer.join()
+        assertEquals(500, opened)
+        outbound.forEachIndexed { i, f -> assertEquals(AudioFrame(AudioFrameKind.OPUS, i.toLong(), "c$i".toByteArray()), gateway.open(f!!)) }
+    }
 }

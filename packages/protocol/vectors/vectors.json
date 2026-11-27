@@ -1014,6 +1014,427 @@
       }
     ]
   },
+  "audio": {
+    "keys": [
+      {
+        "name": "pairing",
+        "handshakeHash": "7c7707013c943659963d5dc78131253586c03d2dd4ea8ba469eafe5cbde5e180",
+        "clientToGatewayKey": "22fe3d1ae55df6685abb481efbe835e3dabf325bd8892ce8f6bf9c16449bded1",
+        "gatewayToClientKey": "33aa2bc42ee06883157bd3ea9adf9794366b8cb63463832917268574a8516fc9",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00"
+      },
+      {
+        "name": "reconnect",
+        "handshakeHash": "f90505d9cd04df533a0f93b221dd20e896d4e3d8f32d9fa3d2e838fdc8f76d5d",
+        "clientToGatewayKey": "26f380470ea2bdf5821d649dee0cf650705c399d2f0023948f68153d22b26de1",
+        "gatewayToClientKey": "5b84ee44f452434c31208a061f1b13650d78dd7bb10f1f8b84c3bfdcacdafe04",
+        "audioClientToGatewayKey": "d6aa3a436e27e1cc5297119638b4377fd91e9a9767f302663a7e1b0daeb190e6",
+        "audioGatewayToClientKey": "66928dd6cf2addc8ae00b5548d26599ac83611715d98443e7f83256386524617"
+      }
+    ],
+    "valid": [
+      {
+        "name": "clientToGatewayHello",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "0",
+        "kind": 4,
+        "payload": "",
+        "nonce": "010000000000000000000000",
+        "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05"
+      },
+      {
+        "name": "clientToGatewayStart",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "1",
+        "kind": 2,
+        "payload": "0100003e800014",
+        "nonce": "010000000000000000000001",
+        "frame": "0102000000000000000142f4f707214e645ef0058b060acc1becb5bb5fbe096a8b"
+      },
+      {
+        "name": "clientToGatewayOpus",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "2",
+        "kind": 1,
+        "payload": "03dc054a426ba5012bcb33e0c7a691b5e8799b93ec5f1db54f12314bb50157330000000000000000",
+        "nonce": "010000000000000000000002",
+        "frame": "0101000000000000000261928b06527670c765c3f920421833b21c67396807bfa0b088f0a3ade0c61a046f4cbb79e3058e140999b2b0d28815baf3494bc25d2e719b"
+      },
+      {
+        "name": "clientToGatewayStop",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "3",
+        "kind": 3,
+        "payload": "",
+        "nonce": "010000000000000000000003",
+        "frame": "01030000000000000003561b515b90cbe4e1997bc5b3cd759eac"
+      },
+      {
+        "name": "clientToGatewayOpusSeq2pow63",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "9223372036854775808",
+        "kind": 1,
+        "payload": "308eae1070a93264591880f5ac3b6ea42bc6bdb1ab8f0e25be8cf12ee9b8940a55fae138799f9e477857266b6efaae2d838474ca7414ad73d48e7e9009",
+        "nonce": "010000008000000000000000",
+        "frame": "010180000000000000000a298ef83521c105b44777d720ca7e8127971a9b3dd7ddfa212d5e4638e6bce01a97f757364746629e332b609df5525655c291c56f9744bf2a9c6b7f2e20ca2a4f9e665b97619e97a2b933073e"
+      },
+      {
+        "name": "clientToGatewayStopMaxSeq",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "seq": "18446744073709551615",
+        "kind": 3,
+        "payload": "",
+        "nonce": "01000000ffffffffffffffff",
+        "frame": "0103ffffffffffffffff5c2dd67c9ea0bbd2dac310939bbf3b5a"
+      },
+      {
+        "name": "gatewayToClientHello",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "seq": "0",
+        "kind": 4,
+        "payload": "",
+        "nonce": "020000000000000000000000",
+        "frame": "010400000000000000009d2595644f63ef12258a0ba150c452ee"
+      },
+      {
+        "name": "gatewayToClientStart",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "seq": "1",
+        "kind": 2,
+        "payload": "0100005dc00014",
+        "nonce": "020000000000000000000001",
+        "frame": "01020000000000000001de16a2a14e8330fdda8e689860e29eb87ff8d0a9bb5294"
+      },
+      {
+        "name": "gatewayToClientOpus",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "seq": "2",
+        "kind": 1,
+        "payload": "308eae1070a93264591880f5ac3b6ea42bc6bdb1ab8f0e25be8cf12ee9b8940a55fae138799f9e477857266b6efaae2d838474ca7414ad73d48e7e9009",
+        "nonce": "020000000000000000000002",
+        "frame": "010100000000000000026daebd4010128d2ee2b8c139d1f107beee59ece23478eb773fc83882d9974f25f161dd1641329e341b37834fef4ab2eaea8de602b2bec3c031f6fdd55f97f3a5364e251df2decbb304edd24337"
+      },
+      {
+        "name": "gatewayToClientStop",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "seq": "3",
+        "kind": 3,
+        "payload": "",
+        "nonce": "020000000000000000000003",
+        "frame": "01030000000000000003a82e0b0b9390935ab5524a7e56f09ffb"
+      },
+      {
+        "name": "gatewayToClientOpusSeq2pow32",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "seq": "4294967296",
+        "kind": 1,
+        "payload": "03dc054a426ba5012bcb33e0c7a691b5e8799b93ec5f1db54f12314bb50157330000000000000000",
+        "nonce": "020000000000000100000000",
+        "frame": "010100000001000000009991baf9e9aba37c7f6dce548b4c557791a57265a67f5476d5fcbf10f430f23921b9d26fded08efbafb9c1e7d967765a7f1806197844fbf2"
+      }
+    ],
+    "sequences": [
+      {
+        "name": "replaySameFrame",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "kind": 4,
+            "seq": "0",
+            "payload": ""
+          },
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "error": "replay"
+          }
+        ]
+      },
+      {
+        "name": "olderSeqAfterNewer",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0101000000000000000578f2c3c507b21492eef4f279d80f69f4b4f606afc3d8bceadec7019b92133b0a31914b507a35d76d7f352dad55b230eca69cf96010d0a49c0d7336b7f1d92f57643880463cc16ea0ea0aa72532",
+            "kind": 1,
+            "seq": "5",
+            "payload": "308eae1070a93264591880f5ac3b6ea42bc6bdb1ab8f0e25be8cf12ee9b8940a55fae138799f9e477857266b6efaae2d838474ca7414ad73d48e7e9009"
+          },
+          {
+            "frame": "01010000000000000003dd1dc04ff60d46670bd34ede14805344aacaa90975d1ccfd98aa94ccc34b88abebea04e5d49574369a16a27b46d77435e0e5936293683f8a",
+            "error": "replay"
+          }
+        ]
+      },
+      {
+        "name": "sameSeqDifferentContent",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0102000000000000000142f4f707214e645ef0058b060acc1becb5bb5fbe096a8b",
+            "kind": 2,
+            "seq": "1",
+            "payload": "0100003e800014"
+          },
+          {
+            "frame": "010100000000000000014028f273e325d57ccc55ee13d0757a2b0172ac1a55b8e7d4a32809becce50533234e6b64db982da91399639070cb685e5f525eb11f5bbf5e",
+            "error": "replay"
+          }
+        ]
+      },
+      {
+        "name": "gapsAllowed",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "kind": 4,
+            "seq": "0",
+            "payload": ""
+          },
+          {
+            "frame": "01010000000000000007e1d2bdbfdcfc25aaff690c42490cda10ac28bdb7f41e2a3c834537ac38ea250672532d052cc9af15023518e488e0b1cb999cfdda492875b0",
+            "kind": 1,
+            "seq": "7",
+            "payload": "03dc054a426ba5012bcb33e0c7a691b5e8799b93ec5f1db54f12314bb50157330000000000000000"
+          },
+          {
+            "frame": "01030000000000000008666349b9e3161e1681ce0a1185a9248a",
+            "kind": 3,
+            "seq": "8",
+            "payload": ""
+          }
+        ]
+      },
+      {
+        "name": "tamperedTagThenValid",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc04",
+            "error": "authenticationFailed"
+          },
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "kind": 4,
+            "seq": "0",
+            "payload": ""
+          }
+        ]
+      },
+      {
+        "name": "tamperedPayloadThenValid",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0102000000000000000143f4f707214e645ef0058b060acc1becb5bb5fbe096a8b",
+            "error": "authenticationFailed"
+          },
+          {
+            "frame": "0102000000000000000142f4f707214e645ef0058b060acc1becb5bb5fbe096a8b",
+            "kind": 2,
+            "seq": "1",
+            "payload": "0100003e800014"
+          }
+        ]
+      },
+      {
+        "name": "tamperedKindThenValid",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0101000000000000000142f4f707214e645ef0058b060acc1becb5bb5fbe096a8b",
+            "error": "authenticationFailed"
+          },
+          {
+            "frame": "0102000000000000000142f4f707214e645ef0058b060acc1becb5bb5fbe096a8b",
+            "kind": 2,
+            "seq": "1",
+            "payload": "0100003e800014"
+          }
+        ]
+      },
+      {
+        "name": "tamperedSeqThenValid",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000952d006cb25bfd260a1f8a6725c57dc05",
+            "error": "authenticationFailed"
+          },
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "kind": 4,
+            "seq": "0",
+            "payload": ""
+          }
+        ]
+      },
+      {
+        "name": "reflectedGatewayFrame",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "010400000000000000009d2595644f63ef12258a0ba150c452ee",
+            "error": "authenticationFailed"
+          }
+        ]
+      },
+      {
+        "name": "controlKeyIsNotAudioKey",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000051652a210e0027282872d89c0c9c6b5f",
+            "error": "authenticationFailed"
+          }
+        ]
+      },
+      {
+        "name": "unsupportedVersion",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0204000000000000000052d006cb25bfd260a1f8a6725c57dc05",
+            "error": "unsupportedVersion"
+          }
+        ]
+      },
+      {
+        "name": "truncated",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0104000000000000000052d006cb25bfd260a1f8a6725c57dc",
+            "error": "truncated"
+          }
+        ]
+      },
+      {
+        "name": "truncatedCheckedBeforeVersion",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0204000000000000000052d006cb25bfd260a1f8a6725c57dc",
+            "error": "truncated"
+          }
+        ]
+      },
+      {
+        "name": "replayCheckedBeforeTag",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0101000000000000000578f2c3c507b21492eef4f279d80f69f4b4f606afc3d8bceadec7019b92133b0a31914b507a35d76d7f352dad55b230eca69cf96010d0a49c0d7336b7f1d92f57643880463cc16ea0ea0aa72532",
+            "kind": 1,
+            "seq": "5",
+            "payload": "308eae1070a93264591880f5ac3b6ea42bc6bdb1ab8f0e25be8cf12ee9b8940a55fae138799f9e477857266b6efaae2d838474ca7414ad73d48e7e9009"
+          },
+          {
+            "frame": "01010000000000000003dd1dc04ff60d46670bd34ede14805344aacaa90975d1ccfd98aa94ccc34b88abebea04e5d49574369a16a27b46d77435e0e5936293683f8b",
+            "error": "replay"
+          }
+        ]
+      },
+      {
+        "name": "authenticUnknownKindUsesSeq",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "clientToGateway",
+        "steps": [
+          {
+            "frame": "0105000000000000000261928b06527670c765c3f920421833b21c67396807bfa0b088f0a3ade0c61a046f4cbb79e3058e146ad27e52e9659bb658eda73c93f3c507",
+            "error": "invalidKind"
+          },
+          {
+            "frame": "0101000000000000000261928b06527670c765c3f920421833b21c67396807bfa0b088f0a3ade0c61a046f4cbb79e3058e140999b2b0d28815baf3494bc25d2e719b",
+            "error": "replay"
+          },
+          {
+            "frame": "01010000000000000003dd1dc04ff60d46670bd34ede14805344aacaa90975d1ccfd98aa94ccc34b88abebea04e5d49574369a16a27b46d77435e0e5936293683f8a",
+            "kind": 1,
+            "seq": "3",
+            "payload": "03dc054a426ba5012bcb33e0c7a691b5e8799b93ec5f1db54f12314bb50157330000000000000000"
+          }
+        ]
+      },
+      {
+        "name": "gatewayToClientReplay",
+        "audioClientToGatewayKey": "0c014231f9d4ea1b10c0785e1f7012a419c621e9dec6fc91cee6ddd69efe5f81",
+        "audioGatewayToClientKey": "7443c6c5b18b7c327f80f981717db24c4536f65730dfefcdd6ebf9b8b315bd00",
+        "direction": "gatewayToClient",
+        "steps": [
+          {
+            "frame": "01020000000000000000103fcfbb6c979fc4cd6e3e1f1a849baaa55ff2621b7d02",
+            "kind": 2,
+            "seq": "0",
+            "payload": "0100005dc00014"
+          },
+          {
+            "frame": "01010000000000000001ef980cecfe2a16e60d239e576ed36b9ea41cd71b4d2364d1c04e43479d14de736c2ee8420dcdf7efe06cd8c64a9994b57e9721ee55f0088c85664c237542001b3764e4ceadc3e7c296d699ed57",
+            "kind": 1,
+            "seq": "1",
+            "payload": "308eae1070a93264591880f5ac3b6ea42bc6bdb1ab8f0e25be8cf12ee9b8940a55fae138799f9e477857266b6efaae2d838474ca7414ad73d48e7e9009"
+          },
+          {
+            "frame": "01020000000000000000103fcfbb6c979fc4cd6e3e1f1a849baaa55ff2621b7d02",
+            "error": "replay"
+          }
+        ]
+      }
+    ]
+  },
   "messages": {
     "valid": [
       {

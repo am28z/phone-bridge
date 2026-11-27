@@ -1,6 +1,6 @@
 # Phone Bridge wire protocol, version 1
 
-This document defines every byte that the gateway (the Android phone with the SIM) and the client (the iPhone) exchange over the BLE L2CAP control channel. It is the single source of truth. The Swift implementation in `swift/` and the Kotlin implementation in `kotlin/` follow it, and `vectors/vectors.json` pins it down with fixed inputs and expected outputs. When an implementation disagrees with this document, the implementation is wrong.
+This document defines every byte that the gateway (the Android phone with the SIM) and the client (the iPhone) exchange over the BLE L2CAP control channel and the audio channel. It is the single source of truth. The Swift implementation in `swift/` and the Kotlin implementation in `kotlin/` follow it, and `vectors/vectors.json` pins it down with fixed inputs and expected outputs. When an implementation disagrees with this document, the implementation is wrong.
 
 The key words MUST, MUST NOT, SHOULD, and MAY are used as in RFC 2119.
 
@@ -13,6 +13,24 @@ The protocol has five layers. Each one sits inside the one above it in this list
 3. **Handshake.** The first two frames of a connection are plaintext handshake messages. They authenticate both sides and derive the session keys.
 4. **Envelopes.** Every later frame is one envelope: a small header and an AES-256-GCM ciphertext.
 5. **Messages.** Each envelope's plaintext is one message: a 2-byte type and a TLV body.
+
+Call audio uses a second L2CAP channel with the same framing. Its frames have their own format, keys, and sequence numbers. See [Audio channel](#audio-channel).
+
+## Bluetooth transport
+
+The gateway is a BLE peripheral and the client is the central. The gateway advertises one GATT service and listens on two L2CAP connection-oriented channels. Both channels are opened without link-layer pairing, because every payload is already encrypted end to end.
+
+| UUID | Item | Use |
+|---|---|---|
+| `6B9E0001-5F3A-4D8C-9E21-7A4C2F1B3D50` | Service | Advertised. The client scans for it, also in the background. |
+| `6B9E0002-5F3A-4D8C-9E21-7A4C2F1B3D50` | Control PSM, read | `u16` PSM of the control channel. |
+| `6B9E0003-5F3A-4D8C-9E21-7A4C2F1B3D50` | Gateway ID, read | The 8 raw `id` bytes from the pairing URI. |
+| `6B9E0004-5F3A-4D8C-9E21-7A4C2F1B3D50` | Wake, notify | One counter byte. The gateway notifies it after it queues a call or an SMS on the control channel. |
+| `6B9E0005-5F3A-4D8C-9E21-7A4C2F1B3D50` | Audio PSM, read | `u16` PSM of the audio channel. Absent on a gateway without call audio. |
+
+The client connects, reads the gateway ID and disconnects if it is not the paired gateway. It then subscribes to the wake characteristic, opens the control channel, and runs the handshake. It opens the audio channel after the handshake.
+
+The wake characteristic exists because iOS wakes a suspended app for a GATT notification but not for data on an L2CAP channel. The byte carries no meaning. A client that is woken reads the control channel as usual.
 
 ## Conventions
 
@@ -640,6 +658,70 @@ An enum whose value 0 is `unknown` decodes any value it does not know as `unknow
 - Either side MAY send `Ping`. The receiver answers with `Pong`.
 - Batches MUST fit in `MAX_PLAINTEXT` after encoding. The sender splits large syncs into several batches.
 
+## Audio channel
+
+Phase 2 sends two-way call audio on a second L2CAP channel. The audio channel has its own keys, frame format, and sequence numbers, so it never changes the control channel's envelope counters.
+
+The audio channel uses the same [framing](#framing) as the control channel. Each frame payload is one audio frame. The audio channel has no handshake of its own. Its keys come from an established control session.
+
+### Audio keys
+
+```
+ikm      = clientToGatewayKey || gatewayToClientKey      # 64 bytes, same order on both sides
+audioC2G = HKDF(ikm, handshakeHash, "phonebridge audio v1 c2g", 32)
+audioG2C = HKDF(ikm, handshakeHash, "phonebridge audio v1 g2c", 32)
+```
+
+The client seals with `audioC2G` and opens with `audioG2C`. The gateway seals with `audioG2C` and opens with `audioC2G`.
+
+The keys come from the session keys, not from `handshakeHash` alone. `handshakeHash` covers only public values: `P`, `Gs`, and the two plaintext handshake messages. It is not secret.
+
+### Audio frame
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `version` = `0x01` |
+| 1 | 1 | `kind` |
+| 2 | 8 | `seq`, `u64` big-endian |
+| 10 | n | ciphertext (same length as the body) |
+| 10 + n | 16 | GCM tag |
+
+- The additional authenticated data is the 10-byte header.
+- The nonce is 12 bytes: the direction byte, three zero bytes, then `seq` as a `u64` big-endian. The direction byte is `0x01` from client to gateway and `0x02` from gateway to client. The envelope nonce puts its direction constant last, so the two layouts differ.
+- The largest body is `MAX_FRAME_PAYLOAD − 26` = 262118 bytes. The sender MUST refuse a larger body (`plaintextTooLarge`). Both implementations call the body `payload` and the limit `AudioChannelCrypto.MAX_PAYLOAD` (Kotlin) or `AudioChannelCrypto.maxPayload` (Swift).
+
+| Kind | Value | Body |
+|---|---|---|
+| `opus` | `1` | One Opus packet. |
+| `start` | `2` | 7 bytes: codec `u8` (`1` is Opus), sample rate in Hz `u32` big-endian, frame duration in ms `u16` big-endian. |
+| `stop` | `3` | Empty. |
+| `hello` | `4` | Empty. |
+
+For example, the `start` body for Opus at 16000 Hz with 20 ms frames is `0100003e800014`. Opening a frame does not check its body. The receiver checks a `start` body before it uses the values.
+
+The client's first frame on a new audio channel MUST be `hello`. The gateway tries to open it with the audio keys of each live control session. The session whose keys open it owns the channel.
+
+### Sequence numbers
+
+Each direction has its own `seq`. The first frame a side seals uses `seq` 0, and each later frame adds 1. After the sender has used `2^64 − 1`, it MUST refuse to seal (`counterExhausted`). A sender MAY drop a sealed frame instead of sending it, for example when the radio falls behind. The receiver then sees a gap, which is allowed.
+
+`seq` belongs to the control session, not to one L2CAP channel. If the audio channel closes and the client opens a new one during the same control session, both sides continue from the last `seq` they used. A `hello` on a later channel therefore has a `seq` above 0, and the gateway MUST NOT expect 0. Starting again at 0 would reuse an AES-GCM nonce under the same key. It would also let a recorded `hello` from an earlier channel bind a new channel.
+
+Both implementations keep the audio keys and both `seq` states in `SecureSession`. Every `AudioChannelCrypto` made from one session shares them.
+
+### Receiving audio frames
+
+The receiver keeps the last `seq` it accepted, starting with none. It processes each frame in this order:
+
+1. If the frame is shorter than 26 bytes, fail with `truncated`.
+2. If `version` is not `0x01`, fail with `unsupportedVersion`.
+3. If a last `seq` exists and `seq` is not greater than it (unsigned comparison), fail with `replay`.
+4. Decrypt and verify the tag. If the tag does not verify, fail with `authenticationFailed`.
+5. Record `seq` as the last accepted `seq`.
+6. If `kind` is not `1`, `2`, `3`, or `4`, fail with `invalidKind`.
+
+`seq` must strictly increase but may skip values. A replayed or reordered frame fails at step 3. Only a frame that passes step 4 changes the receiver's state. The receiver drops every frame that fails. An `invalidKind` frame passed authentication, so the peer did send it. The receiver SHOULD ignore it and keep the channel open.
+
 ## Implementation error codes
 
 Both implementations raise typed errors. Each error has a code string, the same in both languages. The vectors refer to errors by these strings.
@@ -650,21 +732,23 @@ Both implementations raise typed errors. Each error has a code string, the same 
 | Pairing URI | `invalidUri`, `unsupportedVersion`, `missingParameter`, `duplicateParameter`, `invalidParameter` |
 | Handshake | `malformed`, `unsupportedVersion`, `invalidMode`, `authenticationFailed`, `unknownClient`, `pairingNotAllowed`, `weakKey`, `rejected`, `invalidState` |
 | Envelope | `truncated`, `unsupportedVersion`, `replay`, `authenticationFailed`, `unsupportedFlags`, `plaintextTooLarge`, `counterExhausted` |
+| Audio frame | `truncated`, `unsupportedVersion`, `replay`, `authenticationFailed`, `invalidKind`, `plaintextTooLarge`, `counterExhausted` |
 | Message codec | `truncated`, `invalidVarint`, `valueOutOfRange`, `invalidBool`, `invalidUtf8`, `invalidEnumValue`, `missingField`, `duplicateField` |
+
+Audio frame errors use the envelope error type: `EnvelopeError` in Swift and `EnvelopeException` in Kotlin.
 
 ## Versioning
 
-The `version` byte in `Hello`, `HelloAck`, `HandshakeReject`, and every envelope is 1. A gateway that does not speak the client's version answers with `HandshakeReject` reason `unsupportedVersion`, and puts its own version in the reject.
+The `version` byte in `Hello`, `HelloAck`, `HandshakeReject`, every envelope, and every audio frame is 1. A gateway that does not speak the client's version answers with `HandshakeReject` reason `unsupportedVersion`, and puts its own version in the reject.
 
 These changes keep version 1:
 
 - a new message type (older peers see `unknown` and ignore it),
 - a new optional field in an existing message (older peers skip the tag),
-- a new value in an enum that has `unknown`.
+- a new value in an enum that has `unknown`,
+- a new audio frame kind (older receivers fail it with `invalidKind` and ignore it).
 
-Any other change needs version 2. That includes a new required field, a new value in an enum without `unknown`, and any change to the handshake or the envelope.
-
-The Phase 2 audio channel is out of scope for version 1. A later version can derive its keys from `handshakeHash`.
+Any other change needs version 2. That includes a new required field, a new value in an enum without `unknown`, and any change to the handshake, the envelope, the audio keys, or the audio frame.
 
 ## Implementations and tests
 
@@ -691,7 +775,7 @@ android/gradlew -p packages/protocol/kotlin generateVectors
 
 The `test` task never regenerates the file, so a behavior change shows up as a failing test first.
 
-Both test suites read the same file and assert byte-exact results in both directions. All hex is lowercase. A `u64` counter is a decimal string, because it can exceed what a JSON number holds exactly. Every other number is a JSON number. An `int64` message field MAY also be a decimal string.
+Both test suites read the same file and assert byte-exact results in both directions. All hex is lowercase. A `u64` counter or `seq` is a decimal string, because it can exceed what a JSON number holds exactly. Every other number is a JSON number. An `int64` message field MAY also be a decimal string.
 
 Top-level keys:
 
@@ -714,6 +798,9 @@ Top-level keys:
 | `handshake.clientFailures` | See below. |
 | `envelopes.valid` | `[{name, key, direction, counter, flags, plaintext, envelope}]`. |
 | `envelopes.sequences` | `[{name, key, direction, steps}]`. |
+| `audio.keys` | `[{name, handshakeHash, clientToGatewayKey, gatewayToClientKey, audioClientToGatewayKey, audioGatewayToClientKey}]`. `name` matches a `handshake.sessions` entry. |
+| `audio.valid` | `[{name, audioClientToGatewayKey, audioGatewayToClientKey, direction, seq, kind, payload, nonce, frame}]`. |
+| `audio.sequences` | `[{name, audioClientToGatewayKey, audioGatewayToClientKey, direction, steps}]`. |
 | `messages.valid` | `[{name, message, hex}]`. |
 | `messages.decodeOnly` | `[{name, hex, message, canonicalHex}]`. |
 | `messages.invalid` | `[{name, hex, error}]`. |
@@ -725,5 +812,7 @@ Top-level keys:
 `handshake.clientFailures` entries hold `name`, `mode`, `pairingSecret` (hex or `null`), `clientStaticPrivateKey`, `clientEphemeralPrivateKey`, `gatewayStaticPublicKey`, `response`, `error`, and `rejectReason` (a number, present only when `error` is `rejected`). The client builds its `Hello`, processes `response`, and fails with `error`.
 
 In `envelopes`, `direction` is `clientToGateway` or `gatewayToClient`. A `valid` entry seals `plaintext` at counter `counter` with `flags` (always 0 there) and must produce `envelope`. Opening `envelope` with a fresh receiver for that direction gives `plaintext` back. A `sequences` entry feeds each step's `envelope` to one receiver for `direction`, in order. A step has either `plaintext` (the open succeeds with that result) or `error`.
+
+In `audio`, `direction` is `clientToGateway` or `gatewayToClient`, and `kind` is the kind value as a number. An `audio.keys` entry derives both audio keys from its three inputs. The test also runs the named handshake and checks that an `AudioChannelCrypto` built from each live session seals the `audio.valid` frames at `seq` 0 for those keys. A `valid` entry seals `payload` as `kind` at `seq`, on the side that sends in `direction`, and must produce `nonce` and `frame`. Opening `frame` with a fresh receiver gives `kind`, `seq`, and `payload` back. A `sequences` entry feeds each step's `frame` to one receiver for `direction`, in order. A step has either `kind`, `seq`, and `payload` (the open succeeds with that result) or `error`.
 
 In `messages`, `message` is a JSON object. Its `type` key is the message name from the catalogue, such as `SmsSend`. Its other keys are the field names. Optional fields are absent when they have no value. Nested messages are objects, repeated fields are arrays, `bytes` are hex strings, and enums are case names. The `unknown` message is `{"type": "Unknown", "typeCode": <number>, "body": "<hex>"}`. A `valid` entry must encode to `hex`, and `hex` must decode to an equal message. A `decodeOnly` entry decodes `hex` to `message`, and encoding that message gives `canonicalHex`.

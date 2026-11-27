@@ -4,6 +4,9 @@ import Foundation
 ///
 /// `seal` and `open` may run on two different threads at the same time; each
 /// direction has its own lock.
+///
+/// The session also owns the audio channel keys and sequence numbers. Use them
+/// through `AudioChannelCrypto(session:)`.
 public final class SecureSession: @unchecked Sendable {
     public enum Role: Sendable, Equatable {
         case client
@@ -23,6 +26,11 @@ public final class SecureSession: @unchecked Sendable {
     private let sealer: EnvelopeSealer
     private let opener: EnvelopeOpener
 
+    // Audio channel state lives here, not in AudioChannelCrypto, so every audio channel opened
+    // during this session continues the same sequence numbers and never reuses a nonce.
+    let audioSealer: AudioSealer
+    let audioOpener: AudioOpener
+
     init(role: Role, clientToGatewayKey: Data, gatewayToClientKey: Data, handshakeHash: Data, peerStaticPublicKey: Data) {
         self.role = role
         self.clientToGatewayKey = clientToGatewayKey
@@ -37,6 +45,17 @@ public final class SecureSession: @unchecked Sendable {
             sealer = EnvelopeSealer(key: gatewayToClientKey, direction: .gatewayToClient)
             opener = EnvelopeOpener(key: clientToGatewayKey, direction: .clientToGateway)
         }
+        let audioKeys = AudioChannelCrypto.deriveKeys(
+            clientToGatewayKey: clientToGatewayKey,
+            gatewayToClientKey: gatewayToClientKey,
+            handshakeHash: handshakeHash
+        )
+        (audioSealer, audioOpener) = AudioChannelCrypto.makeState(
+            role: role,
+            clientToGateway: audioKeys.clientToGateway,
+            gatewayToClient: audioKeys.gatewayToClient,
+            nextSeq: 0
+        )
     }
 
     /// Seals a plaintext into an envelope. Wrap the result with `Framing.encode` before sending.

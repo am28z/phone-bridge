@@ -9,6 +9,9 @@ enum class Role { client, gateway }
  *
  * [seal] and [open] each lock their own state, so one thread can seal while another opens.
  * Every result of [seal] is one frame payload: wrap it with [Framing.encode].
+ *
+ * The session also owns the audio channel keys and sequence numbers. Use them through
+ * [AudioChannelCrypto].
  */
 class SecureSession internal constructor(
     val role: Role,
@@ -28,6 +31,12 @@ class SecureSession internal constructor(
         Role.client -> EnvelopeOpener(gatewayToClientKey, Direction.gatewayToClient)
         Role.gateway -> EnvelopeOpener(clientToGatewayKey, Direction.clientToGateway)
     }
+
+    // Audio channel state lives here, not in AudioChannelCrypto, so every audio channel opened
+    // during this session continues the same sequence numbers and never reuses a nonce.
+    private val audioKeys = AudioChannelCrypto.deriveKeys(clientToGatewayKey, gatewayToClientKey, hash)
+    internal val audioSealer: AudioSealer = newAudioSealer(role, audioKeys.first, audioKeys.second, 0L)
+    internal val audioOpener: AudioOpener = newAudioOpener(role, audioKeys.first, audioKeys.second)
 
     /** SHA-256 of the handshake transcript. Both sides hold the same value. */
     val handshakeHash: ByteArray get() = hash.copyOf()

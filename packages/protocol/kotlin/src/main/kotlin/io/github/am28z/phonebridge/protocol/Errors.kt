@@ -60,7 +60,10 @@ class HandshakeException(
         get() = rejectReason?.let { HandshakeReject.encode(it) }
 }
 
-/** Envelope errors. Any receive error should end the session. */
+/**
+ * Envelope and audio frame errors. Any envelope receive error should end the session.
+ * [Kind.invalidKind] comes only from [AudioChannelCrypto], and [Kind.unsupportedFlags] only from envelopes.
+ */
 class EnvelopeException(val kind: Kind, message: String) : ProtocolException(kind.name, message) {
     @Suppress("EnumEntryName")
     enum class Kind {
@@ -71,6 +74,7 @@ class EnvelopeException(val kind: Kind, message: String) : ProtocolException(kin
         unsupportedFlags,
         plaintextTooLarge,
         counterExhausted,
+        invalidKind,
     }
 }
 
