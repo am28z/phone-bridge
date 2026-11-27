@@ -1,7 +1,7 @@
 # Call audio without root
 
-Status: research complete, device checks T1–T3 run on the Note 10+ (2026-11-24). The
-in-call tests (C1–C4) need one real phone call from the owner.
+Status: device checks T1–T3 run on the Note 10+ (2026-11-24). In-call tests C1–C4 run on
+2026-11-27: both capture paths work; the Samsung injection path did not engage yet.
 
 ## Summary
 
@@ -26,6 +26,28 @@ in-call tests (C1–C4) need one real phone call from the owner.
 | Vendor HAL strings | SELinux blocks `shell` from reading `/vendor/lib*/libaudioproxy.so` | Trigger must come from open-source HAL research |
 | HAL dump | `dumpsys media.audio_flinger` prints `call forwarding: False` | The stock HAL has the call-forwarding mode from the Exynos reference HAL |
 | Probe `query` as shell | Outputs: type 1 (earpiece), type 2 (speaker); no type 18 (`TYPE_TELEPHONY`). `getParameters("call_forwarding")` returns an empty string outside a call | Confirms the in-call music path is unavailable; the Samsung flag must be probed during a call |
+
+### In-call results (2026-11-27, VoLTE call answered on the Note 10+)
+
+The probe must attribute recording to the `com.android.shell` package. With the bare
+`uid:2000` attribution, audio policy refuses: `startInput permission denied: recording not
+allowed for attribution source ... packageName: uid:2000`. The probe now builds `AudioRecord`
+with a context whose `getAttributionSource()` names `com.android.shell`, and fakes the
+`ActivityThread` state the way scrcpy does. Playback modes must skip that fake state:
+`AudioTrack` then fails in `AppOpsManager` static init.
+
+| Check | Result | Meaning |
+|---|---|---|
+| C1: `rec-downlink` (`VOICE_DOWNLINK`) | 316,800 bytes in 10 s, peak 2413 while the caller spoke | **Hearing the caller works without root** |
+| C2: `rec-uplink` (`VOICE_UPLINK`) | 320,000 bytes, peak 10112 while the owner spoke into the Note | Uplink capture works too |
+| C3: `fwd-on`, then `media` | HAL logs `adev_set_parameters: enter with key(call_forwarding=true)`; the beeps played on the earpiece (`devices:0x1`). A later route change (speakerphone) applied `volte_cp_nb-dual-speaker`, not `call_forwarding_primary` | Setting the global key mid-call does not switch the HAL to the forwarding path |
+| C4: `speaker` | Beeps on the loudspeaker during the call | Acoustic fallback is available |
+
+The owner heard both beep rounds on the Note itself. Whether the caller heard them is not
+recorded, so the next attempt checks the uplink objectively: record `VOICE_UPLINK` while
+injecting and look for the 1 kHz tone, and watch `audio_route` for `call_forwarding_primary`.
+The HAL prints every mixer path it applies at verbose level, so a successful trigger is
+visible in logcat without anyone listening.
 
 ## Samsung call-forwarding mode (Exynos)
 

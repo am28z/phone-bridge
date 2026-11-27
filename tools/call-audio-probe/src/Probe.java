@@ -5,10 +5,18 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
 import android.media.MediaRecorder;
+import android.app.Application;
+import android.content.AttributionSource;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.pm.ApplicationInfo;
 import android.os.Looper;
+import android.os.Process;
 
 import java.io.FileOutputStream;
 import java.io.RandomAccessFile;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
@@ -26,9 +34,64 @@ import java.lang.reflect.Method;
 public final class Probe {
     private static final int RATE = 16000;
 
+    /** Context that names the shell package, so audio policy attributes recording to it. */
+    static final class ShellContext extends ContextWrapper {
+        ShellContext() { super(null); }
+        @Override public String getPackageName() { return "com.android.shell"; }
+        @Override public String getOpPackageName() { return "com.android.shell"; }
+        @Override public AttributionSource getAttributionSource() {
+            return new AttributionSource.Builder(Process.SHELL_UID).setPackageName("com.android.shell").build();
+        }
+        @Override public Context getApplicationContext() { return this; }
+    }
+
+    /**
+     * Gives app_process the minimum app state the audio stack expects (as scrcpy does):
+     * a current ActivityThread with the shell package's ApplicationInfo and an Application.
+     */
+    private static void fakeAppState() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Constructor<?> c = at.getDeclaredConstructor();
+            c.setAccessible(true);
+            Object thread = c.newInstance();
+            Field current = at.getDeclaredField("sCurrentActivityThread");
+            current.setAccessible(true);
+            current.set(null, thread);
+            Field system = at.getDeclaredField("mSystemThread");
+            system.setAccessible(true);
+            system.setBoolean(thread, true);
+
+            Class<?> bindClass = Class.forName("android.app.ActivityThread$AppBindData");
+            Constructor<?> bc = bindClass.getDeclaredConstructor();
+            bc.setAccessible(true);
+            Object bind = bc.newInstance();
+            ApplicationInfo info = new ApplicationInfo();
+            info.packageName = "com.android.shell";
+            Field appInfo = bindClass.getDeclaredField("appInfo");
+            appInfo.setAccessible(true);
+            appInfo.set(bind, info);
+            Field bound = at.getDeclaredField("mBoundApplication");
+            bound.setAccessible(true);
+            bound.set(thread, bind);
+
+            Application app = new Application();
+            Method attach = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
+            attach.setAccessible(true);
+            attach.invoke(app, new ShellContext());
+            Field initial = at.getDeclaredField("mInitialApplication");
+            initial.setAccessible(true);
+            initial.set(thread, app);
+        } catch (Throwable t) {
+            System.out.println("fakeAppState failed: " + t);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
-        Looper.prepare();
+        Looper.prepareMainLooper();
         String mode = args.length > 0 ? args[0] : "query";
+        // Recording needs the shell attribution; playback breaks with the fake app state.
+        if (mode.startsWith("rec-")) fakeAppState();
         switch (mode) {
             case "query": query(); break;
             case "fwd-on": setParam("call_forwarding=true"); query(); break;
@@ -98,7 +161,16 @@ public final class Probe {
 
     private static void record(int source, String name) throws Exception {
         int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioRecord rec = new AudioRecord(source, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, RATE));
+        AudioRecord rec = new AudioRecord.Builder()
+                .setContext(new ShellContext())
+                .setAudioSource(source)
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setSampleRate(RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build())
+                .setBufferSizeInBytes(Math.max(min, RATE))
+                .build();
         if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
             System.out.println("AudioRecord failed to initialize for source " + source);
             return;
