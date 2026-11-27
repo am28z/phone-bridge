@@ -66,6 +66,21 @@ over the same framed, encrypted protocol.
   second pairing added none, and **Remove Synced Contacts** removed only the three.
 - SMS de-duplication: a message received live and later returned by a sync appears once.
 
+## Decisions from the first device tests (2026-11-27)
+
+- CallKit needs the `voip` background mode. Without it iOS refuses every CallKit request as
+  unentitled. The mode needs no paid capability and no PushKit.
+- The gateway wakes the iPhone with a GATT notification. iOS does not wake a suspended app
+  for L2CAP data.
+- iOS shows its call screen for CallKit apps only on the lock screen, so the app has its own
+  in-call screen and opens it when a call is answered or dialed.
+- Saving Android contacts into the iPhone's Contacts is off by default. The user chooses
+  where Phone Bridge takes its data from: the Android phone, this iPhone, or both.
+- Call audio runs on a second L2CAP channel with its own keys (see `PROTOCOL.md`). The
+  gateway captures the downlink in a helper process that runs as `shell`, because only
+  `shell` holds `CAPTURE_AUDIO_OUTPUT`. The helper and the app authenticate each other with
+  a per-install token over loopback TCP.
+
 ## Open questions
 
 - Communication Notifications (sender photo on SMS notifications) need the
@@ -73,10 +88,15 @@ over the same framed, encrypted protocol.
   free Personal Team can sign it. The app falls back to standard notifications without it.
 - Call control through the companion `InCallService` needs the `MANAGE_ONGOING_CALLS` app-op.
   The fallback uses `TelecomManager.acceptRingingCall` and `endCall`.
-- Background wake: once iOS terminates the app, the L2CAP channel closes and the gateway has
-  no GATT event to wake it with. A pending `connect()` to the known peripheral should relaunch
-  the app when the link comes back, but this needs a device test: lock the iPhone for 15
-  minutes, then call the Note 10+.
-- CallKit has not run yet (the simulator test would ring through the Mac speakers).
+- Background wake after iOS terminates the app is untested. A suspended app is covered: the
+  gateway notifies the wake characteristic and iOS wakes the app, which then reports the call
+  to CallKit (checked on the iPhone 13 with the screen locked). After termination, a pending
+  `connect()` to the known peripheral should relaunch the app, but this needs a device test:
+  lock the iPhone for 15 minutes, then call the Note 10+.
+- The Bluetooth link times out every few minutes and reconnects within 1 to 8 seconds, also
+  with a strong signal (RSSI around -60 dBm). The gateway asks for a 5-second supervision
+  timeout and the 1M PHY, and the client keeps CallKit calls for 20 seconds and holds the
+  "out of range" alert for a minute, so a short drop stays invisible. The cause is not found
+  yet. One timeout came 2 seconds after the Note 10+ reconnected to Wi-Fi.
 - The Android gateway keeps its static key in plain `SharedPreferences`. Move it to the
   Android Keystore before release.

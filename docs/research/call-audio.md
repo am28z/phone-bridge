@@ -49,6 +49,30 @@ injecting and look for the 1 kHz tone, and watch `audio_route` for `call_forward
 The HAL prints every mixer path it applies at verbose level, so a successful trigger is
 visible in logcat without anyone listening.
 
+## What is built (2026-11-27)
+
+Hearing the caller on the iPhone is built end to end:
+
+1. `tools/start-audio-helper.sh` starts `AudioHelper` on the gateway with `app_process` as
+   the `shell` user. The helper keeps running after the USB cable is unplugged, until the
+   phone restarts. Starting it from inside the app over Wireless debugging is the next step.
+2. The helper connects to the gateway app on loopback TCP port 47810. Both sides prove a
+   per-install token (HMAC-SHA256 with fresh nonces) before any audio moves.
+3. When a call is active and the iPhone has opened the audio channel and sent `start`, the
+   app tells the helper to record `VOICE_DOWNLINK` (16 kHz mono, 20 ms frames).
+4. The app applies gain control, encodes with `c2.android.opus.encoder` at 24 kbit/s, seals
+   each packet with the session's audio key, and writes it on the audio L2CAP channel.
+5. The iPhone decodes with `AVAudioConverter` and plays through `AVAudioEngine` inside the
+   CallKit audio session.
+
+Measured on the Note 10+ and an iPhone 13: the downlink arrives with peaks of 3,000 to 7,000
+(of 32,767), the encoder produces about 55 bytes per frame during speech and 3 bytes during
+silence, and the iPhone decodes the stream at the level the gain control targets. Whether the
+audio is audible on the iPhone is not confirmed yet: the playback engine stopped whenever the
+output route changed (receiver to speaker), which is fixed but not retested.
+
+Sending the iPhone's voice into the call is not built.
+
 ## Samsung call-forwarding mode (Exynos)
 
 In the open-source Exynos reference HAL, a CP call with `voice->call_forwarding == true` routes

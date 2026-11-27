@@ -18,8 +18,10 @@ the gateway and the iOS build is the client.
 | Bluetooth LE link (L2CAP) | Working between an iPhone 13 (iOS 27.2) and the Note 10+: pairing, encrypted link, auto-reconnect, live SMS |
 | CallKit calls and call control | Working on the iPhone 13: rings on the lock screen (woken by a GATT notification), answer, end, dial |
 | Data sources | The user picks Android, iPhone or both; contacts with the same number appear once |
-| In-call screen while unlocked | Missing: iOS shows its call screen only on the lock screen |
-| Two-way call audio (Phase 2) | Not built. Researched; see `docs/research/call-audio.md` |
+| In-call screen | Built, opens by itself while the iPhone is unlocked: speaker, mute, keypad (DTMF), end |
+| Hearing the caller on the iPhone (Phase 2) | Built, not yet confirmed by ear. The gateway captures the call downlink through a `shell` helper and streams Opus on a second L2CAP channel; the iPhone decodes it at the expected level. The helper is started over USB with `tools/start-audio-helper.sh` |
+| Sending the iPhone's voice into the call (Phase 2) | Not built. The Samsung call-forwarding path did not engage; see `docs/research/call-audio.md` |
+| Bluetooth link stability | Open problem: the link times out every few minutes and reconnects in 1 to 8 seconds, also with a strong signal |
 
 ## Layout
 

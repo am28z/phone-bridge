@@ -92,6 +92,19 @@ the phones are connected.
 | Find my phone | **Settings › Ring Android Phone**. | The Note 10+ rings at full volume for 30 seconds. |
 | Hotspot | Toggle **Personal Hotspot**. | The Note 10+ shows a notification that opens its hotspot settings. |
 
+## Call audio (experimental)
+
+Hearing the caller on the iPhone needs a helper process on the Note 10+. Start it once after
+each restart of the phone, with the USB cable connected:
+
+```bash
+tools/start-audio-helper.sh RF8N60SYT4E
+```
+
+The script prints `helper: connected to the app`. After that the cable can be unplugged. Call
+the Note 10+, answer on the iPhone, and listen at the iPhone's ear or tap **Speaker**. The
+caller still hears the Note 10+ microphone, not the iPhone.
+
 Test in this order, because the Bluetooth link and CallKit have not run on real hardware yet:
 pairing, then the **Connected** state in the tab bar accessory, then SMS, then calls. If a step
 fails, send the output of `adb -s RF8N60SYT4E logcat -s PhoneBridge`.
