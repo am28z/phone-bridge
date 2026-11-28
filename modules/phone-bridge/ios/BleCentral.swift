@@ -13,7 +13,14 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
   private let log: (String) -> Void
 
   /// 8-byte ID of the paired gateway; other gateways are ignored.
-  var expectedGatewayId: Data?
+  var expectedGatewayId: Data? {
+    didSet {
+      if oldValue != expectedGatewayId {
+        rememberedPsms = nil
+        rememberedMisses = 0
+      }
+    }
+  }
   var onChannel: ((InputStream, OutputStream) -> Void)?
   /// The audio channel opened; streams for call audio.
   var onAudioChannel: ((InputStream, OutputStream) -> Void)?
@@ -24,14 +31,24 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
   private(set) var wantsConnection = false
   /// Peripherals that answered with another gateway's ID during this run; skipped when seen again.
   private var otherGateways = Set<UUID>()
-  /// PSMs read from a gateway that passed the ID check, by peripheral identifier. After a link
-  /// drop the same peripheral is back within half a second; opening the channel with the
-  /// remembered PSM saves the 1.5 s that GATT discovery takes. Discovery still runs beside it.
-  private var rememberedPsms: [UUID: (control: CBL2CAPPSM, audio: CBL2CAPPSM?)] = [:]
+  /// PSMs last read from the paired gateway. After a link drop the gateway is back within half
+  /// a second; opening the channel with the remembered PSM saves the 1.5 s that GATT discovery
+  /// takes. Discovery still runs beside it and checks the gateway's ID.
+  ///
+  /// The PSMs belong to the gateway, not to one peripheral: Android changes its advertising
+  /// address every 15 minutes, and iOS then reports the same gateway as a new peripheral. On
+  /// any other device the open or the handshake fails, and the ID check ends the link.
+  private var rememberedPsms: (control: CBL2CAPPSM, audio: CBL2CAPPSM?)?
   /// The PSM the control channel is open on, or is being opened on.
   private var openingPsm: CBL2CAPPSM?
-  /// True while the control channel was opened from `rememberedPsms`, before discovery confirmed it.
-  private var openedFromMemory = false
+  /// True from an open with the remembered PSM until the gateway answers it or discovery
+  /// confirms the PSM.
+  private var rememberedOpenPending = false
+  /// Links in a row on which the remembered PSM did not open the channel. After two, the next
+  /// link reads the PSM before it opens anything, so a stale PSM cannot keep the client from
+  /// reaching discovery. A link that dies under the open counts too: it says nothing about
+  /// the PSM, and the PSM stays remembered.
+  private var rememberedMisses = 0
 
   private static let peripheralKey = "phonebridge.peripheral"
 
@@ -143,12 +160,14 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     log("ble: connected, discovering")
     central.stopScan()
     openingPsm = nil
-    openedFromMemory = false
-    if let known = rememberedPsms[p.identifier] {
+    rememberedOpenPending = false
+    if let known = rememberedPsms, rememberedMisses < 2 {
       controlPsm = known.control
       audioPsm = known.audio
-      openedFromMemory = true
+      rememberedOpenPending = true
       openControl(p, psm: known.control, note: " (remembered)")
+    } else {
+      rememberedMisses = 0
     }
     p.discoverServices([BridgeUUIDs.service])
   }
@@ -170,10 +189,12 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     // Ignore a stale pending connect we cancelled, or a peripheral that belongs to another gateway.
     guard p.identifier == peripheral?.identifier, !otherGateways.contains(p.identifier) else { return }
     log("ble: disconnected (\(Self.reason(error)))")
+    // The link ended before the open with the remembered PSM was answered.
+    if rememberedOpenPending { rememberedMisses += 1 }
     channel = nil
     audioChannel = nil
     openingPsm = nil
-    openedFromMemory = false
+    rememberedOpenPending = false
     onDisconnect?()
     guard wantsConnection else { return }
     // A pending connect never times out and survives backgrounding.
@@ -229,9 +250,16 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
       if let expected = expectedGatewayId, expected != value {
         log("ble: different gateway, ignoring")
         otherGateways.insert(p.identifier)
-        rememberedPsms[p.identifier] = nil
+        // The remembered PSMs may already have opened a channel to this device. They are the
+        // paired gateway's, so they stay; the channel goes.
+        let hadChannel = channel != nil
         central.cancelPeripheralConnection(p)
         peripheral = nil
+        channel = nil
+        audioChannel = nil
+        openingPsm = nil
+        rememberedOpenPending = false
+        if hadChannel { onDisconnect?() }
         if wantsConnection {
           central.scanForPeripherals(withServices: [BridgeUUIDs.service], options: nil)
         }
@@ -254,15 +282,17 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     } else if characteristic.uuid == BridgeUUIDs.psm, value.count == 2 {
       let psm = CBL2CAPPSM(UInt16(value[value.startIndex]) << 8 | UInt16(value[value.startIndex + 1]))
       controlPsm = psm
-      rememberedPsms[p.identifier] = (psm, audioPsm)
+      rememberedPsms = (psm, audioPsm)
+      rememberedMisses = 0
       if openingPsm == psm {
         // Already open, or opening, on this PSM: the remembered value was right.
-        openedFromMemory = false
+        rememberedOpenPending = false
         return
       }
       if openingPsm != nil {
         // The gateway restarted and listens on other PSMs. Start over with the fresh ones.
         log("ble: gateway PSM changed, reconnecting")
+        rememberedOpenPending = false
         central.cancelPeripheralConnection(p)
         return
       }
@@ -322,12 +352,13 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     guard let channel, error == nil else {
       log("ble: l2cap failed \(isAudio ? "(audio) " : "")\(error?.localizedDescription ?? "")")
       if isAudio { return }
-      if openedFromMemory {
-        // The remembered PSM is stale. Discovery is still running and opens the channel
-        // when it has read the current PSM.
-        openedFromMemory = false
+      if rememberedOpenPending {
+        // The remembered PSM is stale (the gateway restarted), this is not the gateway, or the
+        // link died under the open. If the link is still up, discovery is running and opens
+        // the channel when it has read the current PSM.
+        rememberedOpenPending = false
         openingPsm = nil
-        rememberedPsms[p.identifier] = nil
+        rememberedMisses += 1
         return
       }
       central.cancelPeripheralConnection(p)
@@ -340,6 +371,8 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
       return
     }
     self.channel = channel
+    rememberedOpenPending = false
+    rememberedMisses = 0
     onChannel?(channel.inputStream, channel.outputStream)
   }
 }
