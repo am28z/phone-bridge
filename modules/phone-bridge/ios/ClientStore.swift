@@ -100,6 +100,17 @@ final class ClientStore {
   }
   var lastCallTimestamp: Int64 { data.callLog.map(\.timestamp).max() ?? 0 }
 
+  /// True for an incoming message this store has never held in any form: neither its provider
+  /// row nor the live copy that arrives when the message is received while connected.
+  func isUnseenIncoming(_ m: StoredSms) -> Bool {
+    guard m.direction == "in" else { return false }
+    let digits = ClientStore.numberKey(m.address)
+    return !data.messages.contains { known in
+      known.id == m.id || (ClientStore.isProvisional(known) && known.direction == "in" && known.body == m.body
+        && ClientStore.numberKey(known.address) == digits && abs(known.timestamp - m.timestamp) < 180_000)
+    }
+  }
+
   func upsert(_ sms: [StoredSms]) {
     var byId = Dictionary(data.messages.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     // Provisional copies are few (recent sends and live receives); search only those, so a

@@ -32,6 +32,24 @@ final class BridgeClient {
   private lazy var opus = OpusDecoder()
   private var audioPackets = 0
   private var audioStatPeak: Int16 = 0
+  /// Diagnostic reverse link; see LinkProbe.
+  private var probe: LinkProbe?
+  /// What the UI is told. The Bluetooth link drops for a second or two now and then and comes
+  /// straight back; the UI keeps showing "connected" through such a blip.
+  private var shownConnection: Connection = .unpaired
+  private var showWork: DispatchWorkItem?
+  private static let blipGrace: TimeInterval = 4
+  /// Commands issued while the link is down; sent, in order, when it returns in time.
+  private var outbox: [(at: Date, message: Message)] = []
+  private static let outboxLifetime: TimeInterval = 20
+  /// Commands written to the link a moment ago. A dead link takes up to the supervision
+  /// timeout to notice, and what was written meanwhile is lost with it, so these go out again
+  /// after the reconnect. The gateway ignores a request it already carried out.
+  private var recentCommands: [(at: Date, message: Message)] = []
+  private static let resendWindow: TimeInterval = 7
+  /// True while the running SMS sync only fetches what arrived since the last one, so new
+  /// incoming messages in it were missed live and still deserve a notification.
+  private var notifySyncedSms = false
 
   lazy var calls = CallManager(queue: queue, log: { [weak self] in self?.log($0) })
   let notifier = Notifier()
@@ -64,6 +82,10 @@ final class BridgeClient {
       self.devHost = UserDefaults.standard.string(forKey: "phonebridge.devHost")
       #endif
       self.log("app: launched (\(BleCentral.appStateName()))")
+      if LinkProbe.isEnabled {
+        self.probe = LinkProbe(queue: self.queue, log: { [weak self] in self?.log($0) })
+        self.watchRadio()
+      }
       if self.store.pairing?.confirmed == true { self.connect() }
     }
     let center = NotificationCenter.default
@@ -115,12 +137,30 @@ final class BridgeClient {
     guard connection != c else { return }
     let wasConnected = connection == .connected
     connection = c
-    emit?("state", stateDictionary())
+    if shownConnection == .connected && (c == .disconnected || c == .searching || c == .connecting) {
+      // The grace period runs from the moment the link was lost. Later steps of the
+      // reconnect (searching, connecting, a failed attempt) must not start it again.
+      if showWork == nil {
+        let work = DispatchWorkItem { [weak self] in
+          guard let self else { return }
+          self.showWork = nil
+          self.shownConnection = self.connection
+          self.emit?("state", self.stateDictionary())
+        }
+        showWork = work
+        queue.asyncAfter(deadline: .now() + BridgeClient.blipGrace, execute: work)
+      }
+    } else {
+      showWork?.cancel()
+      showWork = nil
+      shownConnection = c
+      emit?("state", stateDictionary())
+    }
     if c == .connected || c == .unpaired { notifier.cancelAlert(id: "left-behind") }
     // Only an unexpected link loss with a paired gateway counts as "left behind". The link
     // also drops for a few seconds now and then and comes straight back, so the alert waits
     // a minute and is withdrawn if the phones reconnect first.
-    if wasConnected && c == .disconnected && store.pairing?.confirmed == true
+    if wasConnected && c == .disconnected && store.pairing?.confirmed == true && probe == nil
       && UserDefaults.standard.object(forKey: "phonebridge.leftBehind") as? Bool ?? true {
       let fa = Locale.preferredLanguages.first?.hasPrefix("fa") == true
       notifier.postAlert(
@@ -130,6 +170,18 @@ final class BridgeClient {
         after: BridgeClient.leftBehindDelay
       )
     }
+  }
+
+  /// Diagnostic, only while the link probe is on: logs the Wi-Fi interfaces' state whenever
+  /// it changes (checked every two seconds while the app runs) and at every link loss.
+  private var lastRadio = ""
+  private func watchRadio() {
+    let now = RadioWatch.summary()
+    if now != lastRadio {
+      lastRadio = now
+      log("radio: \(now)")
+    }
+    queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.watchRadio() }
   }
 
   /// How long the link must stay down before the "out of range" alert appears.
@@ -183,6 +235,16 @@ final class BridgeClient {
       attach(input: input, output: output)
       return
     }
+    if probe != nil, LinkProbe.centralIdleNow {
+      // Diagnostic: only the probe runs, to see how a link fares without this app's own
+      // central role. Set for one launch with `-phonebridge.centralOff YES`.
+      if ble == nil {
+        let idle = BleCentral(queue: queue, log: { [weak self] in self?.log($0) })
+        idle.idleOnly = true
+        ble = idle
+      }
+      return
+    }
     if ble == nil {
       ble = BleCentral(queue: queue, log: { [weak self] in self?.log($0) })
       ble?.onChannel = { [weak self] input, output in self?.attach(input: input, output: output) }
@@ -213,8 +275,10 @@ final class BridgeClient {
       pump.onData = { [weak self] data in self?.queue.async { self?.received(data) } }
       pump.onClose = { [weak self] error in
         self?.queue.async {
-          self?.log("link: closed\(error.map { " (\($0.localizedDescription))" } ?? "")")
-          self?.linkLost()
+          // The streams of a dropped link can report their end after the next link is up.
+          guard let self, self.pump === pump else { return }
+          self.log("link: closed\(error.map { " (\($0.localizedDescription))" } ?? "")")
+          self.linkLost()
         }
       }
       self.pump = pump
@@ -234,6 +298,16 @@ final class BridgeClient {
 
   private func linkLost() {
     guard pump != nil || session != nil || connection == .connected else { return }
+    if probe != nil { log("radio: at link loss, \(RadioWatch.summary())") }
+    // Whatever was written just before the loss may not have arrived: queue it again, ahead
+    // of anything issued since.
+    let now = Date()
+    let unsure = recentCommands.filter { now.timeIntervalSince($0.at) < BridgeClient.resendWindow }
+    recentCommands = []
+    if !unsure.isEmpty {
+      outbox.insert(contentsOf: unsure, at: 0)
+      log("link: \(unsure.count) recent command(s) will be sent again")
+    }
     pump = nil
     session = nil
     handshake = nil
@@ -355,6 +429,7 @@ final class BridgeClient {
           ble?.openAudioChannel()
           // The gateway relays calls only after the client's first envelope.
           send(.ping)
+          flushOutbox()
           requestSync()
         }
       }
@@ -373,6 +448,7 @@ final class BridgeClient {
       return
     }
     let smsSince = fullSms ? 0 : (DataPrefs.smsHistory ? store.lastSmsTimestamp : max(store.lastSmsTimestamp, DataPrefs.smsSince))
+    notifySyncedSms = !fullSms && store.lastSmsTimestamp > 0
     send(.smsSyncRequest(SmsSyncRequest(sinceMillis: smsSince)))
     let callSince = fullCalls ? 0 : (DataPrefs.callHistory ? store.lastCallTimestamp : max(store.lastCallTimestamp, DataPrefs.callSince))
     send(.callLogSyncRequest(CallLogSyncRequest(sinceMillis: callSince)))
@@ -422,7 +498,16 @@ final class BridgeClient {
       checkBattery(s)
       emit?("changed", ["kinds": ["status"]])
     case .smsBatch(let batch):
-      store.upsert(batch.messages.map(ClientStore.StoredSms.init))
+      let rows = batch.messages.map(ClientStore.StoredSms.init)
+      // A message that arrived while the link was down comes with the next sync, not live.
+      let dayAgo = Int64(Date().timeIntervalSince1970 * 1000) - 24 * 3600 * 1000
+      let missed = notifySyncedSms && probe == nil ? rows.filter { !$0.read && $0.timestamp > dayAgo && store.isUnseenIncoming($0) } : []
+      store.upsert(rows)
+      if !missed.isEmpty { log("sms: \(missed.count) arrived while the link was down") }
+      for sms in missed.suffix(5) {
+        notifier.postSms(threadId: sms.threadId, address: sms.address,
+                         senderName: displayName(for: sms.address), body: sms.body, messageId: sms.id)
+      }
       if batch.isLast { store.persist(); emit?("changed", ["kinds": ["messages"]]) }
     case .smsReceived(let r):
       let sms = ClientStore.StoredSms(r.message)
@@ -434,6 +519,7 @@ final class BridgeClient {
                          senderName: displayName(for: sms.address), body: sms.body, messageId: sms.id)
       }
     case .smsSendResult(let r):
+      acknowledged(requestId: r.requestId)
       if let m = r.message { store.upsert([.init(m)]) }
       store.data.messages.removeAll { $0.id == "local-\(r.requestId)" && r.message != nil }
       if !r.ok, let i = store.data.messages.firstIndex(where: { $0.id == "local-\(r.requestId)" }) {
@@ -471,6 +557,7 @@ final class BridgeClient {
                          declinedElsewhere: s.endReason == .declinedOnGateway)
       if s.state == .ended { send(.callLogSyncRequest(CallLogSyncRequest(sinceMillis: store.lastCallTimestamp))) }
     case .callDialResult(let r):
+      acknowledged(requestId: r.requestId)
       calls.dialResult(ok: r.ok, callId: r.callId)
     case .hotspotState(let h):
       store.data.status?.hotspotEnabled = h.enabled
@@ -516,8 +603,74 @@ final class BridgeClient {
   // MARK: Send
 
   private func send(_ message: Message) {
-    guard let session, let pump else { return }
+    guard let session, let pump else {
+      // A tap on Answer or Send must not be lost because the link is down for a second.
+      if BridgeClient.isCommand(message), store.pairing?.confirmed == true {
+        outbox.append((Date(), message))
+        queue.asyncAfter(deadline: .now() + BridgeClient.outboxLifetime + 0.5) { [weak self] in self?.expireOutbox() }
+      }
+      return
+    }
     do { pump.write(try Framing.encode(try session.seal(message))) } catch { log("send failed \(error)") }
+    if BridgeClient.isCommand(message) {
+      let now = Date()
+      recentCommands.removeAll { now.timeIntervalSince($0.at) >= BridgeClient.resendWindow }
+      recentCommands.append((now, message))
+    }
+  }
+
+  /// Commands worth keeping through a link drop. Keypad tones are left out: a tone sent twice
+  /// would press the key twice.
+  private static func isCommand(_ message: Message) -> Bool {
+    switch message {
+    case .smsSend, .callAnswer, .callReject, .callEnd, .callDial, .hotspotSet, .ringGateway: return true
+    default: return false
+    }
+  }
+
+  /// The gateway answered this request, so it need not be sent again.
+  private func acknowledged(requestId: Int64) {
+    let done: ((at: Date, message: Message)) -> Bool = { item in
+      switch item.message {
+      case .smsSend(let m): return m.requestId == requestId
+      case .callDial(let m): return m.requestId == requestId
+      default: return false
+      }
+    }
+    recentCommands.removeAll(where: done)
+    outbox.removeAll(where: done)
+  }
+
+  private func flushOutbox() {
+    expireOutbox()
+    let waiting = outbox
+    outbox = []
+    if !waiting.isEmpty { log("link: sending \(waiting.count) queued command(s)") }
+    for item in waiting { send(item.message) }
+  }
+
+  /// Gives up on commands that waited too long: an unsent SMS shows as failed, a dial ends.
+  private func expireOutbox() {
+    let now = Date()
+    let expired = outbox.filter { now.timeIntervalSince($0.at) >= BridgeClient.outboxLifetime }
+    guard !expired.isEmpty else { return }
+    outbox.removeAll { now.timeIntervalSince($0.at) >= BridgeClient.outboxLifetime }
+    log("link: dropped \(expired.count) command(s) that waited \(Int(BridgeClient.outboxLifetime)) s")
+    var messagesChanged = false
+    for item in expired {
+      switch item.message {
+      case .smsSend(let sms):
+        if let i = store.data.messages.firstIndex(where: { $0.id == "local-\(sms.requestId)" }) {
+          store.data.messages[i].status = "failed"
+          messagesChanged = true
+        }
+      case .callDial:
+        calls.dialResult(ok: false, callId: nil)
+      default:
+        break
+      }
+    }
+    if messagesChanged { store.persist(); emit?("changed", ["kinds": ["messages"]]) }
   }
 
   private func requestId() -> Int64 { defer { nextRequestId += 1 }; return nextRequestId }
@@ -526,7 +679,7 @@ final class BridgeClient {
     let id = requestId()
     let local = ClientStore.StoredSms(id: "local-\(id)", threadId: store.data.messages.last(where: { $0.address == address })?.threadId ?? "t-\(address)",
                                       address: address, body: body, timestamp: Int64(Date().timeIntervalSince1970 * 1000),
-                                      direction: "out", read: true, simSlot: simSlot, status: connection == .connected ? "sending" : "failed")
+                                      direction: "out", read: true, simSlot: simSlot, status: store.pairing?.confirmed == true ? "sending" : "failed")
     store.upsert([local])
     emit?("changed", ["kinds": ["messages"]])
     send(.smsSend(SmsSend(requestId: id, address: address, body: body, simSlot: simSlot)))
@@ -565,7 +718,7 @@ final class BridgeClient {
   // MARK: Snapshot for JS
 
   func stateDictionary() -> [String: Any] {
-    var d: [String: Any] = ["connection": connection.rawValue, "data": DataPrefs.dictionary]
+    var d: [String: Any] = ["connection": shownConnection.rawValue, "data": DataPrefs.dictionary]
     if var call = calls.current {
       if call.name == nil { call.name = displayName(for: call.number) }
       d["call"] = call.dictionary
