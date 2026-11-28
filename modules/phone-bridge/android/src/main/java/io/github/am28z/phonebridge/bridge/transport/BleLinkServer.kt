@@ -48,6 +48,40 @@ class BleLinkServer(
   private val wakeSubscribers = java.util.concurrent.CopyOnWriteArraySet<BluetoothDevice>()
   private var wakeCounter = 0
   @Volatile private var running = false
+  /** Addresses of the centrals connected right now. */
+  private val connected = java.util.concurrent.CopyOnWriteArraySet<String>()
+  private var advertising = false
+
+  /**
+   * Switches for link experiments, set over adb (see GatewayCore.linkTestReceiver and
+   * docs/testing-on-devices.md). They apply from the next connection.
+   *
+   * Parameter requests are off by default. Android's presets all carry a 5 s supervision
+   * timeout. With an iPhone 13 on iOS 27.2 links died under either timeout, and a drop cost
+   * 7.7 s with the 5 s timeout against 2 s with iOS's own 720 ms. See "The Bluetooth link"
+   * in docs/decisions.md for the numbers.
+   */
+  @Volatile var requestsLinkParameters = false
+  /** Off: the gateway stops advertising, so the iPhone cannot connect in the normal direction. */
+  @Volatile var advertisesAtAll = true
+    set(value) {
+      field = value
+      updateAdvertising()
+    }
+  /** The central that connected most recently; the reverse-link probe connects back to it. */
+  @Volatile var lastCentral: BluetoothDevice? = null
+    private set
+  /**
+   * Which of Android's presets to ask for: "balanced" (30-50 ms), "high" (11.25-15 ms, which
+   * the iPhone grants as 15 ms) or "low" (100-125 ms). All three come with a 5 s supervision
+   * timeout. Exact values need a framework method that Android 12 hides from apps.
+   */
+  @Volatile var linkParameterChoice = "balanced"
+  @Volatile var advertisesWhileConnected = true
+    set(value) {
+      field = value
+      updateAdvertising()
+    }
 
   private val advertiseCallback = object : AdvertiseCallback() {
     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = log("ble: advertising")
@@ -104,18 +138,7 @@ class BleLinkServer(
     audioSocket = audio
     log("ble: l2cap psm=$psm audio=${audio?.psm ?: "none"}")
     openGatt(psm, audio?.psm)
-    adapter.bluetoothLeAdvertiser?.startAdvertising(
-      AdvertiseSettings.Builder()
-        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
-        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
-        .setConnectable(true)
-        .build(),
-      AdvertiseData.Builder()
-        .addServiceUuid(ParcelUuid(UUID.fromString(BridgeUuids.SERVICE)))
-        .setIncludeDeviceName(false)
-        .build(),
-      advertiseCallback,
-    )
+    updateAdvertising()
     thread(name = "ble-accept", isDaemon = true) {
       while (running && serverSocket === socket) {
         val client = runCatching { socket.accept() }.getOrNull() ?: break
@@ -132,6 +155,34 @@ class BleLinkServer(
         }
       }
     }
+  }
+
+  /** Advertises while the server runs; with the test switch off, only while no central is connected. */
+  @Synchronized
+  private fun updateAdvertising() {
+    val advertiser = manager?.adapter?.bluetoothLeAdvertiser ?: return
+    val wanted = running && advertisesAtAll && (advertisesWhileConnected || connected.isEmpty())
+    if (wanted == advertising) return
+    advertising = wanted
+    if (!wanted) {
+      runCatching { advertiser.stopAdvertising(advertiseCallback) }
+      log("ble: advertising paused")
+      return
+    }
+    runCatching {
+      advertiser.startAdvertising(
+        AdvertiseSettings.Builder()
+          .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+          .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+          .setConnectable(true)
+          .build(),
+        AdvertiseData.Builder()
+          .addServiceUuid(ParcelUuid(UUID.fromString(BridgeUuids.SERVICE)))
+          .setIncludeDeviceName(false)
+          .build(),
+        advertiseCallback,
+      )
+    }.onFailure { advertising = false; log("ble: advertise failed ${it.javaClass.simpleName}") }
   }
 
   private fun openGatt(psm: Int, audioPsm: Int?) {
@@ -155,30 +206,32 @@ class BleLinkServer(
     gattServer = manager.openGattServer(context, object : BluetoothGattServerCallback() {
       override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
         if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
-          phyRequests.remove(device.address)
+          if (connected.remove(device.address)) log("ble: central disconnected")
+          linkState.remove(device.address)
           wakeSubscribers.remove(device)
           paramClients.remove(device.address)?.let { runCatching { it.close() } }
+          updateAdvertising()
         } else if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
-          // 1M PHY reaches about 3 dB further than 2M; call audio needs only ~30 kbit/s.
-          runCatching {
-            gattServer?.setPreferredPhy(device, BluetoothDevice.PHY_LE_1M_MASK, BluetoothDevice.PHY_LE_1M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED)
-          }
-          requestLenientParameters(device)
+          if (connected.add(device.address)) log("ble: central connected")
+          lastCentral = device
+          updateAdvertising()
+          if (requestsLinkParameters && advertisesAtAll) requestLenientParameters(device)
         }
       }
 
-      // iOS moves the link to the 2M PHY right after connecting. 1M reaches about 3 dB
-      // further, and the link has dropped mid-call; ask again until it stays on 1M.
+      // iOS moves the link to the 2M PHY within a second and refuses every request to go back
+      // to 1M (measured on iOS 27 with a Note 10+), so the gateway only records the PHY.
       override fun onPhyUpdate(device: BluetoothDevice, txPhy: Int, rxPhy: Int, status: Int) {
-        if (txPhy == BluetoothDevice.PHY_LE_1M && rxPhy == BluetoothDevice.PHY_LE_1M) return
-        val tries = phyRequests.merge(device.address, 1, Int::plus) ?: 1
-        if (tries > 3) {
-          if (tries == 4) log("ble: link stays on PHY tx=$txPhy rx=$rxPhy")
-          return
-        }
-        runCatching {
-          gattServer?.setPreferredPhy(device, BluetoothDevice.PHY_LE_1M_MASK, BluetoothDevice.PHY_LE_1M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED)
-        }
+        noteLinkState(device, "phy", "ble: link PHY tx=$txPhy rx=$rxPhy")
+      }
+
+      /**
+       * Not in the public SDK: the framework calls this method by signature when the link's
+       * interval or supervision timeout changes (BluetoothGattServerCallback.onConnectionUpdated).
+       */
+      @Suppress("unused")
+      fun onConnectionUpdated(device: BluetoothDevice, interval: Int, latency: Int, timeout: Int, status: Int) {
+        noteLinkParameters(device, interval, latency, timeout, status)
       }
 
       override fun onDescriptorWriteRequest(
@@ -232,8 +285,21 @@ class BleLinkServer(
     BluetoothGattCharacteristic.PERMISSION_READ,
   )
 
-  /** How many times each central was asked to return to the 1M PHY. */
-  private val phyRequests = java.util.concurrent.ConcurrentHashMap<String, Int>()
+  /** Last PHY and parameter lines logged per central, so each change is logged once. */
+  private val linkState = java.util.concurrent.ConcurrentHashMap<String, MutableMap<String, String>>()
+
+  private fun noteLinkState(device: BluetoothDevice, key: String, line: String) {
+    val seen = linkState.getOrPut(device.address) { java.util.concurrent.ConcurrentHashMap() }
+    if (seen.put(key, line) != line) log(line)
+  }
+
+  /** [interval] is in units of 1.25 ms and [timeout] in units of 10 ms. */
+  private fun noteLinkParameters(device: BluetoothDevice, interval: Int, latency: Int, timeout: Int, status: Int) {
+    val now = "interval ${interval * 5 / 4} ms, latency $latency, timeout ${timeout * 10} ms"
+    // Status 59 is the first answer to every request from this phone: iOS refuses the link-layer
+    // procedure, and accepts the same values a few seconds later over L2CAP signalling.
+    noteLinkState(device, "parameters", if (status == 0) "ble: link $now" else "ble: link parameters refused (status $status), still $now")
+  }
 
   /** GATT client handles opened on top of a central's link, only to request parameters. */
   private val paramClients = java.util.concurrent.ConcurrentHashMap<String, android.bluetooth.BluetoothGatt>()
@@ -251,14 +317,49 @@ class BleLinkServer(
         device.connectGatt(context, false, object : android.bluetooth.BluetoothGattCallback() {
           override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt, status: Int, newState: Int) {
             if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
-              val ok = gatt.requestConnectionPriority(android.bluetooth.BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
-              log("ble: asked for a longer link timeout (${if (ok) "sent" else "refused"})")
+              val choice = linkParameterChoice
+              val ok = requestParameters(gatt, choice)
+              log("ble: asked for link parameters $choice (${if (ok) "sent" else "refused"})")
             }
+          }
+
+          /** Not in the public SDK; see the same method on the server callback. */
+          @Suppress("unused")
+          fun onConnectionUpdated(gatt: android.bluetooth.BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int) {
+            noteLinkParameters(gatt.device, interval, latency, timeout, status)
           }
         }, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
       }.onFailure { log("ble: parameter request failed ${it.javaClass.simpleName}") }.getOrNull()
       if (gatt != null) paramClients[device.address] = gatt
     }, 1500)
+  }
+
+  /**
+   * Test only: ends every central's link so that it reconnects under the current switches.
+   * A GATT server can end a link only if it holds it, so it takes the link first and then
+   * lets it go; Android drops the link a few seconds after the L2CAP channels close.
+   */
+  fun dropCentrals() {
+    val server = gattServer ?: return
+    val devices = runCatching { manager.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT_SERVER) }
+      .getOrDefault(emptyList()).filter { it.address in connected }
+    log("ble: dropping ${devices.size} central(s)")
+    for (device in devices) {
+      runCatching { server.connect(device, false) }
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        paramClients.remove(device.address)?.let { runCatching { it.disconnect(); it.close() } }
+        runCatching { server.cancelConnection(device) }
+      }, 300)
+    }
+  }
+
+  private fun requestParameters(gatt: BluetoothGatt, choice: String): Boolean {
+    val priority = when (choice) {
+      "high" -> BluetoothGatt.CONNECTION_PRIORITY_HIGH
+      "low" -> BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER
+      else -> BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+    }
+    return gatt.requestConnectionPriority(priority)
   }
 
   /** Wakes every subscribed iPhone; called after urgent data is queued on the L2CAP channel. */
@@ -291,6 +392,9 @@ class BleLinkServer(
   private fun close() {
     running = false
     runCatching { manager?.adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+    advertising = false
+    connected.clear()
+    linkState.clear()
     runCatching { serverSocket?.close() }
     runCatching { audioSocket?.close() }
     runCatching { gattServer?.close() }
