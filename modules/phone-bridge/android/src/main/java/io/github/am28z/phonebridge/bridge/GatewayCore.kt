@@ -159,6 +159,7 @@ class GatewayCore private constructor(val context: Context) {
       val extras = intent.extras
       if (extras?.containsKey("linkParameters") == true) ble.requestsLinkParameters = extras.getBoolean("linkParameters")
       if (extras?.containsKey("advertiseConnected") == true) ble.advertisesWhileConnected = extras.getBoolean("advertiseConnected")
+      if (extras?.containsKey("signal") == true) ble.logsSignal = extras.getBoolean("signal")
       extras?.getString("parameters")?.let { ble.linkParameterChoice = it }
       // Debug builds only: opens pairing so a test client can pair without the screen
       // (the pairing link then appears in logcat, see beginPairing).
@@ -191,7 +192,7 @@ class GatewayCore private constructor(val context: Context) {
         }
       }
       fun onOff(value: Boolean) = if (value) "on" else "off"
-      log("test: advertising ${onOff(ble.advertisesAtAll)}, while connected ${onOff(ble.advertisesWhileConnected)}, link parameters ${onOff(ble.requestsLinkParameters)} (${ble.linkParameterChoice}), probe ${onOff(startProbe || linkProbe.isRunning)}")
+      log("test: advertising ${onOff(ble.advertisesAtAll)}, while connected ${onOff(ble.advertisesWhileConnected)}, link parameters ${onOff(ble.requestsLinkParameters)} (${ble.linkParameterChoice}), signal log ${onOff(ble.logsSignal)}, probe ${onOff(startProbe || linkProbe.isRunning)}")
     }
   }
   private var linkTestsRegistered = false

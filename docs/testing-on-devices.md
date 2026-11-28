@@ -149,7 +149,7 @@ the control channel with the PSM it remembered. The other order means that it ra
 discovery first, which takes about 1.1 s longer. The iPhone's own log marks the fast case
 with `ble: opening l2cap psm=N (remembered)`.
 
-The Note changes its advertising address every 15 minutes, and the iPhone then sees the
+The Note changes its advertising address about every 15 minutes, and the iPhone then sees the
 gateway as a new peripheral. The Note's Bluetooth process logs each change:
 
 ```bash
@@ -172,6 +172,7 @@ adb -s RF8N60SYT4E shell am broadcast -a io.github.am28z.phonebridge.LINK_TEST -
 | `--ez advertise false` | Stop advertising, so the iPhone cannot connect. |
 | `--ez advertiseConnected false` | Stop advertising while a central is connected. |
 | `--ez drop true` | End the iPhone's link now, so that it reconnects under the new values. |
+| `--ez signal true` | Read the link's signal strength once a second, as the Note sees the iPhone. The gateway logs `ble: signal -71 to -58 dBm, median -63` every ten reads and adds the last read to `ble: central disconnected`. Off by default. |
 | `--ez probe true` | Start the reverse-link probe (below). `--es probePriority high` and `--es probePhy 1m` change what it asks for. |
 
 The switches reset to their defaults when the gateway app restarts. In zsh, put the command

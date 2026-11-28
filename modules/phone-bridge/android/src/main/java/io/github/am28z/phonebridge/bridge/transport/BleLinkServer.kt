@@ -82,6 +82,17 @@ class BleLinkServer(
       field = value
       updateAdvertising()
     }
+  /**
+   * Reads the link's signal strength once a second and logs a summary every ten reads, plus
+   * the last read on the disconnect line. The value is this phone's view of the iPhone.
+   */
+  @Volatile var logsSignal = false
+    set(value) {
+      field = value
+      if (!value) return
+      connectedDevices().forEach { openLinkClient(it) }
+      signalTimer.post { if (!signalTicking) { signalTicking = true; signalTick.run() } }
+    }
 
   private val advertiseCallback = object : AdvertiseCallback() {
     override fun onStartSuccess(settingsInEffect: AdvertiseSettings) = log("ble: advertising")
@@ -206,16 +217,17 @@ class BleLinkServer(
     gattServer = manager.openGattServer(context, object : BluetoothGattServerCallback() {
       override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
         if (newState == android.bluetooth.BluetoothProfile.STATE_DISCONNECTED) {
-          if (connected.remove(device.address)) log("ble: central disconnected")
+          val signal = signalAtLoss(device.address)
+          if (connected.remove(device.address)) log("ble: central disconnected$signal")
           linkState.remove(device.address)
           wakeSubscribers.remove(device)
-          paramClients.remove(device.address)?.let { runCatching { it.close() } }
+          linkClients.remove(device.address)?.let { runCatching { it.close() } }
           updateAdvertising()
         } else if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
           if (connected.add(device.address)) log("ble: central connected")
           lastCentral = device
           updateAdvertising()
-          if (requestsLinkParameters && advertisesAtAll) requestLenientParameters(device)
+          if (logsSignal || (requestsLinkParameters && advertisesAtAll)) openLinkClient(device)
         }
       }
 
@@ -301,37 +313,98 @@ class BleLinkServer(
     noteLinkState(device, "parameters", if (status == 0) "ble: link $now" else "ble: link parameters refused (status $status), still $now")
   }
 
-  /** GATT client handles opened on top of a central's link, only to request parameters. */
-  private val paramClients = java.util.concurrent.ConcurrentHashMap<String, android.bluetooth.BluetoothGatt>()
+  /**
+   * GATT client handles opened on top of a central's link. The GATT server API can neither
+   * ask for link parameters nor read the signal strength; a client handle on the same link
+   * can do both.
+   */
+  private val linkClients = java.util.concurrent.ConcurrentHashMap<String, BluetoothGatt>()
 
   /**
-   * iOS connects with a short supervision timeout, so a two- or three-second radio gap (the
-   * Note's modem sets up a VoLTE call) drops the link mid-call. The GATT server API cannot ask
-   * for other parameters, but a client handle on the same link can: BALANCED asks for a
-   * 30-50 ms interval and a 5 s supervision timeout, inside Apple's accessory guidelines.
+   * Opens the client handle for [device], and asks for link parameters if that switch is on.
+   * iOS connects with a short supervision timeout; BALANCED asks for a 30-50 ms interval and
+   * a 5 s supervision timeout, inside Apple's accessory guidelines.
    */
-  private fun requestLenientParameters(device: BluetoothDevice) {
-    if (paramClients.containsKey(device.address)) return
-    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+  private fun openLinkClient(device: BluetoothDevice) {
+    if (linkClients.containsKey(device.address)) return
+    signalTimer.postDelayed({
+      // Attach only to a link that is still up: on a dead one, Android would dial the iPhone.
+      if (device.address !in connected || linkClients.containsKey(device.address)) return@postDelayed
       val gatt = runCatching {
         device.connectGatt(context, false, object : android.bluetooth.BluetoothGattCallback() {
-          override fun onConnectionStateChange(gatt: android.bluetooth.BluetoothGatt, status: Int, newState: Int) {
-            if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED) {
-              val choice = linkParameterChoice
-              val ok = requestParameters(gatt, choice)
-              log("ble: asked for link parameters $choice (${if (ok) "sent" else "refused"})")
+          override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == android.bluetooth.BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+              if (requestsLinkParameters && advertisesAtAll) {
+                val choice = linkParameterChoice
+                val ok = requestParameters(gatt, choice)
+                log("ble: asked for link parameters $choice (${if (ok) "sent" else "refused"})")
+              }
+            } else {
+              // The link is gone, or the handle never attached. Close it, so that it cannot
+              // start a connection of its own.
+              linkClients.remove(gatt.device.address, gatt)
+              runCatching { gatt.close() }
             }
+          }
+
+          override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) noteSignal(gatt.device, rssi)
+            else noteLinkState(gatt.device, "signal", "ble: signal read failed (status $status)")
           }
 
           /** Not in the public SDK; see the same method on the server callback. */
           @Suppress("unused")
-          fun onConnectionUpdated(gatt: android.bluetooth.BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int) {
+          fun onConnectionUpdated(gatt: BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int) {
             noteLinkParameters(gatt.device, interval, latency, timeout, status)
           }
-        }, android.bluetooth.BluetoothDevice.TRANSPORT_LE)
-      }.onFailure { log("ble: parameter request failed ${it.javaClass.simpleName}") }.getOrNull()
-      if (gatt != null) paramClients[device.address] = gatt
+        }, BluetoothDevice.TRANSPORT_LE)
+      }.onFailure { log("ble: link client failed ${it.javaClass.simpleName}") }.getOrNull()
+      if (gatt != null) linkClients[device.address] = gatt
     }, 1500)
+  }
+
+  private fun connectedDevices(): List<BluetoothDevice> =
+    runCatching { manager.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT_SERVER) }
+      .getOrDefault(emptyList()).filter { it.address in connected }
+
+  private val signalTimer = android.os.Handler(android.os.Looper.getMainLooper())
+  private var signalTicking = false
+  private val signalTick = object : Runnable {
+    override fun run() {
+      if (!logsSignal || !running) { signalTicking = false; return }
+      linkClients.values.forEach { runCatching { it.readRemoteRssi() } }
+      signalTimer.postDelayed(this, SIGNAL_INTERVAL_MS)
+    }
+  }
+
+  /** Signal strength reads of one central's link, newest last. */
+  private class SignalTrace {
+    val recent = ArrayDeque<Pair<Long, Int>>()
+    val sinceSummary = ArrayList<Int>()
+  }
+  private val signals = java.util.concurrent.ConcurrentHashMap<String, SignalTrace>()
+
+  private fun noteSignal(device: BluetoothDevice, rssi: Int) {
+    val trace = signals.getOrPut(device.address) { SignalTrace() }
+    synchronized(trace) {
+      trace.recent.addLast(android.os.SystemClock.elapsedRealtime() to rssi)
+      while (trace.recent.size > SIGNAL_READS) trace.recent.removeFirst()
+      trace.sinceSummary.add(rssi)
+      if (trace.sinceSummary.size < SIGNAL_READS) return
+      val sorted = trace.sinceSummary.sorted()
+      log("ble: signal ${sorted.first()} to ${sorted.last()} dBm, median ${sorted[sorted.size / 2]}")
+      trace.sinceSummary.clear()
+    }
+  }
+
+  /** For the disconnect line: the last read and the lowest of the recent ones. */
+  private fun signalAtLoss(address: String): String {
+    val trace = signals.remove(address) ?: return ""
+    synchronized(trace) {
+      val last = trace.recent.lastOrNull() ?: return ""
+      val tenths = (android.os.SystemClock.elapsedRealtime() - last.first) / 100
+      return " (signal ${last.second} dBm ${tenths / 10}.${tenths % 10} s before, lowest ${trace.recent.minOf { it.second }} in the last ${trace.recent.size} reads)"
+    }
   }
 
   /**
@@ -347,7 +420,7 @@ class BleLinkServer(
     for (device in devices) {
       runCatching { server.connect(device, false) }
       android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-        paramClients.remove(device.address)?.let { runCatching { it.disconnect(); it.close() } }
+        linkClients.remove(device.address)?.let { runCatching { it.disconnect(); it.close() } }
         runCatching { server.cancelConnection(device) }
       }, 300)
     }
@@ -403,8 +476,9 @@ class BleLinkServer(
     gattServer = null
     wakeCharacteristic = null
     wakeSubscribers.clear()
-    paramClients.values.forEach { runCatching { it.close() } }
-    paramClients.clear()
+    linkClients.values.forEach { runCatching { it.close() } }
+    linkClients.clear()
+    signals.clear()
   }
 
   private class BleLink(private val socket: BluetoothSocket) : Link {
@@ -416,5 +490,7 @@ class BleLinkServer(
 
   companion object {
     @Suppress("unused") private const val TAG = "PhoneBridgeBle"
+    private const val SIGNAL_INTERVAL_MS = 1000L
+    private const val SIGNAL_READS = 10
   }
 }
