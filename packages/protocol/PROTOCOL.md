@@ -653,10 +653,21 @@ An enum whose value 0 is `unknown` decodes any value it does not know as `unknow
 
 ## Session rules
 
-- The client chooses each `requestId`. It MUST be unique within the session. Counting up from 1 works.
-- Every request with a `requestId` gets exactly one result with the same `requestId`.
+- The client chooses each `requestId`. It MUST be unique for the pairing, not only within one session: a request can be repeated in a later session (see "Delivery across link drops"). A counter that starts at the current time in milliseconds works.
+- Every request with a `requestId` gets one result with the same `requestId`. The result can arrive in a later session than the request.
 - Either side MAY send `Ping`. The receiver answers with `Pong`.
 - Batches MUST fit in `MAX_PLAINTEXT` after encoding. The sender splits large syncs into several batches.
+
+## Delivery across link drops
+
+The Bluetooth link can die without notice and come back a second later. Whatever was written in the moments before either side noticed is lost, and each side learns of the loss only after the supervision timeout. The rules below keep a drop from losing or repeating an action.
+
+- The client MAY send a command again in the next session when it cannot know whether the gateway received it. This applies to `SmsSend`, `CallDial`, `CallAnswer`, `CallReject`, `CallEnd`, `HotspotSet` and `RingGateway`. It MUST NOT repeat `CallDtmf`: a repeated tone presses the key twice.
+- The gateway MUST carry out `SmsSend` and `CallDial` once per `requestId`. For a repeated `SmsSend` it sends nothing. For a repeated `CallDial` it answers with the earlier `CallDialResult`.
+- The gateway MUST apply `CallAnswer`, `CallReject`, `CallEnd` and `CallDtmf` only when `callId` names the call that is ringing, dialing or active at that moment. A command for any other call is ignored.
+- The gateway sends a result to the session that is up when the result is ready, which need not be the session that carried the request.
+- When a session starts, the gateway tells the client where the phone's call stands: `CallIncoming` for a call that is ringing, `CallStateChanged` with `active` for a call in progress, and `CallStateChanged` with `ended` for a call that ended in the last 30 seconds. The client MUST treat a `callId` it already knows as a repeat, not as a new call.
+- An SMS that arrives while no session is up is not sent as `SmsReceived`. The client gets it from the SMS sync it requests at the start of the next session.
 
 ## Audio channel
 
