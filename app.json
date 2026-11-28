@@ -19,6 +19,7 @@
         "NSCameraUsageDescription": "Phone Bridge uses the camera to scan the pairing code shown on your Android phone.",
         "UIBackgroundModes": [
           "bluetooth-central",
+          "bluetooth-peripheral",
           "voip"
         ],
         "CFBundleDevelopmentRegion": "en",
