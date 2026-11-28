@@ -138,9 +138,10 @@ To drive the app on a simulator without touching it, development builds expose `
 ## The Bluetooth link (2026-11-28)
 
 The link between the iPhone 13 (iOS 27.2.1) and the Note 10+ (Android 12) times out between
-once a minute and once every ten minutes, depending on the hour. One night of tests on a
-desk, with a signal between -47 and -77 dBm, showed where the problem sits and led to the
-decisions below. `docs/testing-on-devices.md` describes the tools.
+once a minute and once every ten minutes with both phones on a desk, depending on the hour.
+One night of tests on that desk, with a signal between -47 and -77 dBm, showed where the
+problem sits and led to the decisions below. `docs/testing-on-devices.md` describes the
+tools.
 
 ### What the tests showed
 
@@ -153,9 +154,16 @@ decisions below. `docs/testing-on-devices.md` describes the tools.
   second. There is no fixed period and no timer per connection.
 - The rate fell through the night as the iPhone sat untouched: 12 to 16 timeouts per quarter
   hour until 03:30, then 9, 6, 1, 2 and 1 per quarter hour until 05:15. The busiest
-  quarter hours were the ones in which the iPhone was in use or the Mac was installing apps
-  on it, launching them or reading files from it. That is a pattern from one night, not a
-  tested cause.
+  quarter hours of the night were the ones in which the iPhone was in use or the Mac was
+  installing apps on it, launching them or reading files from it. The next morning showed
+  that the Mac is not needed for a busy period: between 11:08 and 11:40 the link was lost
+  66 times in 58 outages, and 41 of those outages came while the Mac was asleep. The phones
+  were off the desk for part of that half hour and the signal was not logged, so distance
+  may explain part of the count. What makes a period busy is not known.
+- Losses also come in bursts. In that half hour, five outages held two to four losses in a
+  row, each new link dying within a second or two. The longest lasted 8.4 s. It ran on a
+  build that forgot the remembered PSMs in a burst (see the decisions below). The build
+  that keeps them has not met a burst yet.
 
 | Changed | Result |
 |---|---|
@@ -200,6 +208,21 @@ receiving at full signal strength, with no answer from Apple
 - The iPhone remembers the gateway's L2CAP PSMs and opens the control channel right after
   reconnecting, while GATT discovery runs beside it. The session is back about 1.2 s after
   the timeout, down from 2.5 s.
+- The remembered PSMs belong to the gateway, not to one peripheral. The Note changes its
+  advertising address every 15 minutes, and iOS then reports the gateway as a new
+  peripheral. The first version kept the PSMs per peripheral, so the first drop after each
+  address change, at most four an hour, went through full discovery and took 2.6 to 3.0 s
+  (three of three on 2026-11-28). With the PSMs kept per gateway the same case took 1.3 to
+  1.8 s (three of three). The control channel can now open before the gateway ID is read.
+  This gives nothing away: `Hello` is a plaintext frame, and the ID is a GATT value that
+  any device can copy, so the ID check was never a defence. On a device that is not the
+  gateway the open or the handshake fails, and the ID check then ends the link.
+- A remembered PSM that fails stays remembered. A failure has two causes, and iOS reports
+  both with the same error: the gateway restarted and listens on new PSMs, or the link died
+  under the open. In the first case discovery reads the current PSM on the same link. After
+  two failures in a row, the next link reads the PSM before it opens anything. An earlier
+  version forgot the PSM whenever a link ended before discovery had confirmed it. That cost
+  the fast reconnect in bursts of losses, which is when it matters most.
 - A drop must not lose or repeat an action. The rules are in `PROTOCOL.md` under "Delivery
   across link drops": the client queues commands while the link is down and sends recent
   ones again, the gateway carries out each request once and checks which call a command
@@ -219,10 +242,19 @@ receiving at full signal strength, with no answer from Apple
 - On the iOS simulator against the emulator: a message sent during an outage goes out once
   after it, a recent command with no reply is sent again, an answered one is not, a message
   that arrives during an outage is announced, and the status stays steady for 4 s.
-- On the phones: the reconnect time and the default link parameters.
+- On the phones: the reconnect time and the default link parameters. The morning after, the
+  builds from that night ran together for the first time: four drops in seven minutes came
+  back after 2.6, 1.2, 1.2 and 1.8 s, and the first of them followed an address change.
 - Not checked: the CallKit paths on a real iPhone (a repeated ringing call, a call that
   ended during a drop) and the audio recorder's 3 s grace. They need a real call, and the
   tests ran at night without sound.
+- On the phones, 2026-11-28, PSMs remembered per gateway: the first outage after an address
+  change used the remembered PSM three times of three (1.8, 1.3 and 1.5 s), and once more
+  with the final build after a forced address change (1.4 s). After a restart of the
+  gateway app the iPhone's open with the old PSM failed (`Unknown error`), discovery read
+  the new PSM on the same link, and the session was up 2.8 s after the link loss.
+- Not checked: the rule that keeps a remembered PSM through a burst of losses. No burst
+  came while the final build was watched.
 
 ### Scaffolding to remove when the investigation ends
 

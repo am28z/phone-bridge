@@ -30,8 +30,13 @@ Requests and ideas captured during development, in priority order within each gr
   time, however fast the reconnect is. This adds a transport, so it needs the owner's
   decision.
 - The iPhone does not notice when the gateway closes the control channel while the link
-  stays up: it reopens the channel only after the next link loss.
+  stays up: it reopens the channel only after the next link loss. A restart of the gateway
+  app does exactly this. On 2026-11-28 the phones then had no session for 38 s, until the
+  link dropped by itself. On a link that does not drop, the wait has no end.
 - The gateway should end the link of a central that does not finish the handshake.
+- Keep the gateway's PSMs across launches of the iPhone app. Today they are in memory only,
+  so an app that iOS starts in the background for a call runs GATT discovery before it opens
+  the control channel. Measure how much sooner the call would ring before building this.
 - Remove the test scaffolding listed in `docs/decisions.md` when the investigation ends.
 
 ## Requested by the owner
