@@ -1,10 +1,14 @@
 package io.github.am28z.phonebridge.bridge
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -139,11 +143,79 @@ class GatewayCore private constructor(val context: Context) {
     callMonitor = CallMonitor(context, callListener).also { runCatching { it.start() } }
     runCatching { hotspot.start() }
     scheduleStatus()
+    registerLinkTests()
     notifyState()
+  }
+
+  /**
+   * Link experiments from a computer, without a rebuild:
+   * `adb shell am broadcast -a io.github.am28z.phonebridge.LINK_TEST -p io.github.am28z.phonebridge
+   * --ez linkParameters false --ez advertiseConnected false`.
+   * The receiver demands the DUMP permission, which adb shell holds and installed apps cannot get.
+   */
+  private val linkTestReceiver = object : BroadcastReceiver() {
+    override fun onReceive(c: Context, intent: Intent) {
+      val ble = servers.filterIsInstance<BleLinkServer>().firstOrNull() ?: return
+      val extras = intent.extras
+      if (extras?.containsKey("linkParameters") == true) ble.requestsLinkParameters = extras.getBoolean("linkParameters")
+      if (extras?.containsKey("advertiseConnected") == true) ble.advertisesWhileConnected = extras.getBoolean("advertiseConnected")
+      extras?.getString("parameters")?.let { ble.linkParameterChoice = it }
+      // Debug builds only: opens pairing so a test client can pair without the screen
+      // (the pairing link then appears in logcat, see beginPairing).
+      if (isDebuggable() && extras?.getBoolean("beginPairing") == true) beginPairing()
+      if (extras?.containsKey("advertise") == true) ble.advertisesAtAll = extras.getBoolean("advertise")
+      val startProbe = extras?.containsKey("probe") == true && extras.getBoolean("probe")
+      if (extras?.containsKey("probe") == true && !startProbe) linkProbe.stop()
+      if (extras?.getBoolean("drop") == true || startProbe) {
+        ble.dropCentrals()
+        main.postDelayed({
+          sessions.forEach { it.close("link test") }
+          audio.stop()
+        }, 400)
+      }
+      if (startProbe) {
+        // The reverse link replaces the normal one: stop advertising, let the iPhone's link
+        // end, then connect back to the address it used.
+        val iphone = ble.lastCentral
+        if (iphone == null) {
+          log("probe: no iPhone has connected yet")
+        } else {
+          ble.advertisesAtAll = false
+          val priority = when (extras?.getString("probePriority")) {
+            "high" -> android.bluetooth.BluetoothGatt.CONNECTION_PRIORITY_HIGH
+            "balanced" -> android.bluetooth.BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+            else -> null
+          }
+          val keep1m = extras?.getString("probePhy") == "1m"
+          main.postDelayed({ linkProbe.start(iphone, priority, keep1m) }, 4000)
+        }
+      }
+      fun onOff(value: Boolean) = if (value) "on" else "off"
+      log("test: advertising ${onOff(ble.advertisesAtAll)}, while connected ${onOff(ble.advertisesWhileConnected)}, link parameters ${onOff(ble.requestsLinkParameters)} (${ble.linkParameterChoice}), probe ${onOff(startProbe || linkProbe.isRunning)}")
+    }
+  }
+  private var linkTestsRegistered = false
+  private val linkProbe by lazy { io.github.am28z.phonebridge.bridge.transport.LinkProbe(context, ::log) }
+
+  private fun registerLinkTests() {
+    if (linkTestsRegistered) return
+    val filter = IntentFilter(ACTION_LINK_TEST)
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.registerReceiver(linkTestReceiver, filter, android.Manifest.permission.DUMP, null, Context.RECEIVER_EXPORTED)
+      } else {
+        context.registerReceiver(linkTestReceiver, filter, android.Manifest.permission.DUMP, null)
+      }
+      linkTestsRegistered = true
+    }
   }
 
   fun stopLink() {
     main.removeCallbacksAndMessages(null)
+    if (linkTestsRegistered) {
+      runCatching { context.unregisterReceiver(linkTestReceiver) }
+      linkTestsRegistered = false
+    }
     sessions.forEach { it.close("shutdown") }
     servers.forEach { it.stop() }
     servers.clear()
@@ -170,9 +242,65 @@ class GatewayCore private constructor(val context: Context) {
     callMonitor?.pendingOutgoingId = callId
   }
 
-  fun onSessionReady() {
+  /**
+   * The iPhone sends a command again when the link died around the time it was written, so
+   * the same request can arrive twice. These remember what was already carried out.
+   */
+  private val seenSmsRequests = object : LinkedHashMap<Long, Boolean>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>) = size > 500
+  }
+  private val dialResults = object : LinkedHashMap<Long, String?>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String?>) = size > 100
+  }
+
+  /**
+   * True the first time an SMS request ID is seen; false for a repeat, which must not send
+   * again. The newest IDs are also kept on disk, so a gateway that restarts between the two
+   * copies of a request still recognises the second one.
+   */
+  fun firstSmsRequest(requestId: Long): Boolean = synchronized(seenSmsRequests) {
+    if (seenSmsRequests.isEmpty()) {
+      prefs.getString("recentSmsRequests", "")!!.split(',').mapNotNull { it.toLongOrNull() }.forEach { seenSmsRequests[it] = true }
+    }
+    val first = seenSmsRequests.put(requestId, true) == null
+    if (first) prefs.edit().putString("recentSmsRequests", seenSmsRequests.keys.toList().takeLast(50).joinToString(",")).apply()
+    first
+  }
+
+  /** The call ID given to an earlier dial with this request ID, or null if it is new or failed. */
+  fun earlierDial(requestId: Long): Pair<Boolean, String?> = synchronized(dialResults) {
+    dialResults.containsKey(requestId) to dialResults[requestId]
+  }
+
+  fun rememberDial(requestId: Long, callId: String?) = synchronized(dialResults) { dialResults[requestId] = callId }
+
+  /**
+   * True when [callId] names the call the phone is in, ringing or dialing right now. With no
+   * call ID on record (the phone is idle, or the gateway restarted mid-call) the command is
+   * let through: it cannot hit a different call that the gateway knows about.
+   */
+  fun isCurrentCall(callId: String): Boolean {
+    val monitor = callMonitor ?: return true
+    val current = monitor.activeCallId() ?: monitor.pendingOutgoingId
+    return current == null || current == callId
+  }
+
+  /** Sends to whichever session is up now: a reply can outlive the session that asked. */
+  fun deliver(message: io.github.am28z.phonebridge.protocol.Message) {
+    sessions.filter { it.isReady }.forEach { it.post(message) }
+  }
+
+  fun onSessionReady(session: GatewaySession) {
     notifyState()
     updateNotification()
+    // The link drops for a second or two now and then. A call that started, was answered or
+    // ended in that gap never reached the iPhone, so tell it where the call stands now.
+    when (val call = callMonitor?.snapshot()) {
+      is CallMonitor.Snapshot.Ringing -> session.sendCallIncoming(call.callId, call.number)
+      is CallMonitor.Snapshot.Active -> session.sendCallState(call.callId, active = true)
+      is CallMonitor.Snapshot.Ended -> session.sendCallState(call.callId, active = false)
+      null -> Unit
+    }
   }
 
   /** iOS does not wake a suspended app for L2CAP data; a GATT notification does. */
@@ -288,6 +416,7 @@ class GatewayCore private constructor(val context: Context) {
   companion object {
     private const val TAG = "PhoneBridge"
     private const val STATUS_INTERVAL_MS = 60_000L
+    private const val ACTION_LINK_TEST = "io.github.am28z.phonebridge.LINK_TEST"
     @Volatile private var instance: GatewayCore? = null
 
     fun get(context: Context): GatewayCore =

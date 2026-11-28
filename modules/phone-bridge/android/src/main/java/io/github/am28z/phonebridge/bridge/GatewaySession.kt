@@ -86,8 +86,8 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
       clientConfirmed = true
       isReady = true
       core.log("session: established over ${link.kind}")
-      core.onSessionReady()
       sendStatus()
+      core.onSessionReady(this)
     }
     handle(message)
   }
@@ -119,17 +119,30 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
       is Message.SmsSyncRequest -> background { syncSms(message.sinceMillis) }
       is Message.ContactsSyncRequest -> background(contactsSyncer) { syncContacts() }
       is Message.CallLogSyncRequest -> background { syncCallLog(message.sinceMillis) }
-      is Message.SmsSend -> sendSms(message.requestId, message.address, message.body, message.simSlot)
-      is Message.CallAnswer -> core.calls.answer()
-      is Message.CallReject -> core.calls.reject()
-      is Message.CallEnd -> core.calls.end()
-      is Message.CallDtmf -> core.calls.dtmf(message.digits)
+      is Message.SmsSend -> {
+        // A repeat of a request that already went out must never send the SMS twice.
+        if (core.firstSmsRequest(message.requestId)) sendSms(message.requestId, message.address, message.body, message.simSlot)
+        else core.log("sms: repeated request ignored")
+      }
+      // A command can arrive late, after a reconnect. It must only act on the call it names.
+      is Message.CallAnswer -> if (core.isCurrentCall(message.callId)) core.calls.answer() else core.log("call: answer for another call ignored")
+      is Message.CallReject -> if (core.isCurrentCall(message.callId)) core.calls.reject() else core.log("call: reject for another call ignored")
+      is Message.CallEnd -> if (core.isCurrentCall(message.callId)) core.calls.end() else core.log("call: end for another call ignored")
+      is Message.CallDtmf -> if (core.isCurrentCall(message.callId)) core.calls.dtmf(message.digits)
       is Message.CallDial -> {
-        val callId = "dial-${message.requestId}"
-        core.expectOutgoingCall(callId)
-        val ok = core.calls.dial(message.number, message.simSlot)
-        send(Message.CallDialResult(message.requestId, ok, if (ok) callId else null,
-          if (ok) null else ErrorInfo(1, "dial failed")))
+        val (seen, earlierId) = core.earlierDial(message.requestId)
+        if (seen) {
+          core.log("call: repeated dial request ignored")
+          send(Message.CallDialResult(message.requestId, earlierId != null, earlierId,
+            if (earlierId != null) null else ErrorInfo(1, "dial failed")))
+        } else {
+          val callId = "dial-${message.requestId}"
+          core.expectOutgoingCall(callId)
+          val ok = core.calls.dial(message.number, message.simSlot)
+          core.rememberDial(message.requestId, if (ok) callId else null)
+          send(Message.CallDialResult(message.requestId, ok, if (ok) callId else null,
+            if (ok) null else ErrorInfo(1, "dial failed")))
+        }
       }
       is Message.HotspotSet -> setHotspot(message.enabled)
       is Message.RingGateway -> if (message.start) core.ring.start() else core.ring.stop()
@@ -216,7 +229,7 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
             runCatching { ctx.unregisterReceiver(this) }
             val stamp = System.currentTimeMillis()
             val sms = Sms(-requestId, core.sms.threadIdFor(address), address, body, stamp, SmsDirection.outgoing, true, simSlot)
-            send(Message.SmsSendResult(requestId, !failed, if (failed) ErrorInfo(2, "send failed") else null, if (failed) null else sms))
+            core.deliver(Message.SmsSendResult(requestId, !failed, if (failed) ErrorInfo(2, "send failed") else null, if (failed) null else sms))
             core.log(if (failed) "sms: send failed" else "sms: sent")
           }
         }
@@ -280,6 +293,9 @@ class GatewaySession(private val core: GatewayCore, private val link: Link) {
   fun sendHotspotState(on: Boolean) {
     send(Message.HotspotState(on, null, null))
   }
+
+  /** Queues a message for this session's client; used for replies that outlive a session. */
+  fun post(message: Message) = send(message)
 
   private fun send(message: Message) {
     val s = session ?: return

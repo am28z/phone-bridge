@@ -23,6 +23,28 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
   /** Call ID promised to the iPhone for a call it dialed; used when that call goes off-hook. */
   @Volatile var pendingOutgoingId: String? = null
   private var lastState: String = TelephonyManager.EXTRA_STATE_IDLE
+  private var ringingNumber: String? = null
+  private var endedCallId: String? = null
+  private var endedAt = 0L
+
+  /** Where the phone's call stands right now, for a client that just (re)connected. */
+  sealed interface Snapshot {
+    data class Ringing(val callId: String, val number: String) : Snapshot
+    data class Active(val callId: String) : Snapshot
+    /** A call that ended a moment ago; a client that missed the end still shows it. */
+    data class Ended(val callId: String) : Snapshot
+  }
+
+  @Synchronized
+  fun snapshot(): Snapshot? {
+    val id = currentCallId
+    if (id != null) {
+      val number = ringingNumber
+      return if (lastState == TelephonyManager.EXTRA_STATE_RINGING && number != null) Snapshot.Ringing(id, number) else Snapshot.Active(id)
+    }
+    val ended = endedCallId
+    return if (ended != null && android.os.SystemClock.elapsedRealtime() - endedAt < RECENT_END_MS) Snapshot.Ended(ended) else null
+  }
 
   private val receiver = object : BroadcastReceiver() {
     @SuppressLint("UnsafeIntentLaunch")
@@ -36,7 +58,11 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
           if (number.isNullOrEmpty()) return
           if (lastState == TelephonyManager.EXTRA_STATE_RINGING && currentCallId != null) return
           val id = UUID.randomUUID().toString()
-          currentCallId = id
+          synchronized(this@CallMonitor) {
+            currentCallId = id
+            ringingNumber = number
+            lastState = state
+          }
           listener.onRinging(id, number)
         }
         TelephonyManager.EXTRA_STATE_OFFHOOK -> {
@@ -45,11 +71,18 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
           if (lastState != TelephonyManager.EXTRA_STATE_OFFHOOK) listener.onOffHook(id)
         }
         TelephonyManager.EXTRA_STATE_IDLE -> {
-          currentCallId?.let(listener::onIdle)
-          currentCallId = null
+          val ended = currentCallId
+          synchronized(this@CallMonitor) {
+            endedCallId = ended ?: endedCallId
+            if (ended != null) endedAt = android.os.SystemClock.elapsedRealtime()
+            currentCallId = null
+            ringingNumber = null
+            lastState = state
+          }
+          ended?.let(listener::onIdle)
         }
       }
-      lastState = state
+      synchronized(this@CallMonitor) { lastState = state }
     }
   }
 
@@ -62,4 +95,8 @@ class CallMonitor(private val context: Context, private val listener: Listener) 
   }
 
   fun activeCallId(): String? = currentCallId
+
+  private companion object {
+    const val RECENT_END_MS = 30_000L
+  }
 }
