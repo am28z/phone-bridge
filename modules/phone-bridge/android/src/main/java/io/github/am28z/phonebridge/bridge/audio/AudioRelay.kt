@@ -108,17 +108,42 @@ class AudioRelay(
     return null
   }
 
+  private val timer = java.util.Timer("audio-relay", true)
+  private var pendingStop: java.util.TimerTask? = null
+
   @Synchronized
   private fun update() {
     val want = callActive && channel?.wantsAudio == true
+    if (want || !callActive) {
+      pendingStop?.cancel()
+      pendingStop = null
+    }
     if (want == capturing) return
     if (want && !helper.isConnected) {
       log("audio: helper not running; start it over USB (see docs/research/call-audio.md)")
       return
     }
+    if (!want && callActive && channel == null) {
+      // The link dropped mid-call. It is usually back within two seconds, and restarting the
+      // recorder costs more than that, so keep recording for a moment.
+      if (pendingStop == null) {
+        pendingStop = object : java.util.TimerTask() { override fun run() = stopIfStillUnwanted() }
+        timer.schedule(pendingStop, CHANNEL_GRACE_MS)
+      }
+      return
+    }
     capturing = want
     if (want) helper.startCapture() else helper.stopCapture()
     log(if (want) "audio: capturing call downlink" else "audio: capture stopped")
+  }
+
+  @Synchronized
+  private fun stopIfStillUnwanted() {
+    pendingStop = null
+    if (!capturing || (callActive && channel?.wantsAudio == true)) return
+    capturing = false
+    helper.stopCapture()
+    log("audio: capture stopped (the audio channel did not come back)")
   }
 
   /** Helper thread: one 20 ms PCM frame. */
@@ -169,6 +194,10 @@ class AudioRelay(
       log("audio: 5 s sent, input peak $statPeak, gain ${"%.1f".format(gain)}, avg packet ${statBytes / 250} bytes")
       statFrames = 0; statPeak = 0; statBytes = 0
     }
+  }
+
+  private companion object {
+    const val CHANNEL_GRACE_MS = 3000L
   }
 
   fun stop() {
