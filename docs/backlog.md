@@ -13,6 +13,27 @@ Requests and ideas captured during development, in priority order within each gr
   Messages and Phone. These need a native list or gesture work, and a device to test on.
 - MMS: with it, the "+" and audio buttons of the message field can return.
 
+## Bluetooth link (from the 2026-11-28 investigation)
+
+- On the iPhone, try one change at a time for 15 minutes each, while the phone is in use,
+  and count drops in the gateway log: restart the iPhone, Wi-Fi off, AirDrop and Handoff
+  off, unplugged from the Mac and in another room.
+- Compare the 720 ms and 5 s supervision timeouts over a few hours of normal use with the
+  gateway's `linkParameters` switch. One night gave too few drops in the quiet hours to
+  settle it.
+- Run the app on the iPhone Air (iOS 26, a different Bluetooth chip). A stable link there
+  points at the iPhone 13 or iOS 27.2.
+- Read the iPhone's own Bluetooth log. `xcrun devicectl device sysdiagnose` collects it, but
+  it asks the owner to accept a personal-data notice first.
+- Carry call audio over Wi-Fi when both phones share a network, and keep Bluetooth for
+  control and wake-up. A link that drops once a minute costs a call about 2 s of sound each
+  time, however fast the reconnect is. This adds a transport, so it needs the owner's
+  decision.
+- The iPhone does not notice when the gateway closes the control channel while the link
+  stays up: it reopens the channel only after the next link loss.
+- The gateway should end the link of a central that does not finish the handshake.
+- Remove the test scaffolding listed in `docs/decisions.md` when the investigation ends.
+
 ## Requested by the owner
 
 - Sounds and haptics settings on the iPhone:

@@ -130,10 +130,104 @@ To drive the app on a simulator without touching it, development builds expose `
   to CallKit (checked on the iPhone 13 with the screen locked). After termination, a pending
   `connect()` to the known peripheral should relaunch the app, but this needs a device test:
   lock the iPhone for 15 minutes, then call the Note 10+.
-- The Bluetooth link times out every few minutes and reconnects within 1 to 8 seconds, also
-  with a strong signal (RSSI around -60 dBm). The gateway asks for a 5-second supervision
-  timeout and the 1M PHY, and the client keeps CallKit calls for 20 seconds and holds the
-  "out of range" alert for a minute, so a short drop stays invisible. The cause is not found
-  yet. One timeout came 2 seconds after the Note 10+ reconnected to Wi-Fi.
+- Why the iPhone side of the Bluetooth link fails, up to once a minute. See "The Bluetooth
+  link" below for what is known and the tests that are left.
 - The Android gateway keeps its static key in plain `SharedPreferences`. Move it to the
   Android Keystore before release.
+
+## The Bluetooth link (2026-11-28)
+
+The link between the iPhone 13 (iOS 27.2.1) and the Note 10+ (Android 12) times out between
+once a minute and once every ten minutes, depending on the hour. One night of tests on a
+desk, with a signal between -47 and -77 dBm, showed where the problem sits and led to the
+decisions below. `docs/testing-on-devices.md` describes the tools.
+
+### What the tests showed
+
+- Every drop is a supervision timeout, reported by both phones (HCI reason 0x08 on Android,
+  `CBError.connectionTimeout` on iOS). Nothing in either phone's host log precedes it.
+- A new connection works 0.4 s after the timeout, so the radio path is fine. Links with a
+  5 s supervision timeout also die: the iPhone stops serving one connection and does not
+  come back to it.
+- Over 94 drops the link lived 67 s on average, and the lifetimes fit a constant risk per
+  second. There is no fixed period and no timer per connection.
+- The rate fell through the night as the iPhone sat untouched: 12 to 16 timeouts per quarter
+  hour until 03:30, then 9, 6, 1, 2 and 1 per quarter hour until 05:15. The busiest
+  quarter hours were the ones in which the iPhone was in use or the Mac was installing apps
+  on it, launching them or reading files from it. That is a pattern from one night, not a
+  tested cause.
+
+| Changed | Result |
+|---|---|
+| Note's Wi-Fi off (it was on 2.4 GHz, channel 1) | No change, in either direction of the link |
+| Gateway stops advertising while connected | No clear change |
+| Connection interval 15, 30 or 45 ms | No clear change |
+| 1M PHY instead of 2M | Not possible: iOS refuses it as central and as peripheral |
+| Roles reversed (Note central, iPhone peripheral) | Still drops: links lived 9, 59, 40, 49, 37, 28 and 13 s |
+| Wi-Fi traffic to the iPhone (pings up to 640 kbit/s) | No clear change |
+| A Mac as central to the Note, 5 s timeout | No drop in 14 minutes, while the iPhone's link to the same Note dropped 10 times |
+| A Mac as central to the iPhone, 720 ms timeout | 5 drops in 6 minutes |
+| iPhone app suspended, its own central idle, link held by the Note | Still drops: 2 in 11 minutes in a quiet hour, and a third after the Mac began to poll the iPhone over USB |
+
+The problem follows the iPhone, not the Note and not the role. At a drop the Mac's Bluetooth
+log shows the iPhone going silent at full signal strength: 20 or more connection events in a
+row with no packet at -37 dBm.
+
+The app's own central role is very unlikely to be the cause. In the last test the app was
+suspended, with no scan, no connection and no pending connection of its own. The Note
+connected to the app's probe service and that link still timed out. The test has limits:
+the link ended on a service the app offers, it had no control phase in the same hour, and
+no third device has held a link to the Note as central. The likely cause is iOS, its
+Bluetooth controller, or something else running on this iPhone.
+
+A report on Apple's developer forums from August 2026 describes the same pattern on a Mac
+with the same Bluetooth chip family as the iPhone 13 (BCM4387): a peripheral that stops
+receiving at full signal strength, with no answer from Apple
+(https://developer.apple.com/forums/thread/843320).
+
+### Decisions
+
+- For now the gateway does not ask for other link parameters, so iOS's own 30 ms interval
+  and 720 ms supervision timeout stay. This choice is provisional. Android's presets all
+  carry a 5 s timeout, and a drop then costs 7.7 s instead of 2 s. The only like-for-like
+  comparison, two 20-minute blocks in a quiet hour, favoured 5 s: 1 drop and 7.7 s lost,
+  against 8 drops and 18.3 s. In a busy hour the two timeouts ran side by side on different
+  links: the Mac's 720 ms link to the iPhone dropped 5 times in 6 minutes while the
+  iPhone's 5 s link to the Note dropped 7 times in 5 minutes, which is about 2 s lost per
+  minute against 11 s. The short timeout is the default because busy hours are when the
+  phone is in use. `--ez linkParameters true` switches back for a longer comparison.
+- The gateway no longer asks for the 1M PHY. iOS answers every request with 2M.
+- The iPhone remembers the gateway's L2CAP PSMs and opens the control channel right after
+  reconnecting, while GATT discovery runs beside it. The session is back about 1.2 s after
+  the timeout, down from 2.5 s.
+- A drop must not lose or repeat an action. The rules are in `PROTOCOL.md` under "Delivery
+  across link drops": the client queues commands while the link is down and sends recent
+  ones again, the gateway carries out each request once and checks which call a command
+  names, and the gateway repeats the call state when a session starts.
+- An SMS that arrives during a drop gets its notification from the sync that follows.
+- The iPhone UI keeps showing "connected" for 4 s after a link loss. Messages show
+  "sending" until the gateway answers or 20 s pass.
+- The gateway keeps recording a call for 3 s after the audio channel closes, so a drop
+  does not restart the recorder.
+
+### Checked, and not checked
+
+- On an Android emulator with a headless client (`tools/gateway-test-client`): a ringing
+  call is repeated after a reconnect, a call that ended during a drop is reported as ended,
+  a command for another call is ignored, and a repeated SMS or dial request is carried out
+  once.
+- On the iOS simulator against the emulator: a message sent during an outage goes out once
+  after it, a recent command with no reply is sent again, an answered one is not, a message
+  that arrives during an outage is announced, and the status stays steady for 4 s.
+- On the phones: the reconnect time and the default link parameters.
+- Not checked: the CallKit paths on a real iPhone (a repeated ringing call, a call that
+  ended during a drop) and the audio recorder's 3 s grace. They need a real call, and the
+  tests ran at night without sound.
+
+### Scaffolding to remove when the investigation ends
+
+`LinkProbe.swift`, `RadioWatch`, `LinkProbe.kt`, the `-phonebridge.centralOff` launch
+argument and the `bluetooth-peripheral` background mode in `app.json` exist only for these
+tests. The adb test switches on the gateway and the two tools under `tools/` are worth
+keeping.
+

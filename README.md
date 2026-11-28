@@ -21,7 +21,7 @@ the gateway and the iOS build is the client.
 | In-call screen | Built, opens by itself while the iPhone is unlocked: speaker, mute, keypad (DTMF), end |
 | Hearing the caller on the iPhone (Phase 2) | Built, not yet confirmed by ear. The gateway captures the call downlink through a `shell` helper and streams Opus on a second L2CAP channel; the iPhone decodes it at the expected level. The helper is started over USB with `tools/start-audio-helper.sh` |
 | Sending the iPhone's voice into the call (Phase 2) | Not built. The Samsung call-forwarding path did not engage; see `docs/research/call-audio.md` |
-| Bluetooth link stability | Open problem: the link times out every few minutes and reconnects in 1 to 8 seconds, also with a strong signal |
+| Bluetooth link stability | The iPhone side drops the link, up to once a minute (see `docs/decisions.md`). The session is back about 2 s after a drop (measured on the phones). Handling of commands, calls and messages across a drop is built and checked on the emulator and simulator, not yet with a real call. The cause on the iPhone is still open |
 
 ## Layout
 
