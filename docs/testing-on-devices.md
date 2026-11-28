@@ -144,6 +144,18 @@ A drop is a line with `Got uncommon disconnection reason:Connection Timeout`. Th
 logs `ble: central disconnected`, `ble: central connected` and `session: established` around
 it, and `ble: link interval ..., timeout ...` whenever the link's parameters change.
 
+After a drop, `ble: link accepted` before `ble: wake subscribed` means that the iPhone opened
+the control channel with the PSM it remembered. The other order means that it ran GATT
+discovery first, which takes about 1.1 s longer. The iPhone's own log marks the fast case
+with `ble: opening l2cap psm=N (remembered)`.
+
+The Note changes its advertising address every 15 minutes, and the iPhone then sees the
+gateway as a new peripheral. The Note's Bluetooth process logs each change:
+
+```bash
+adb -s RF8N60SYT4E logcat -d --pid=$(adb -s RF8N60SYT4E shell pidof com.android.bluetooth) | grep "SetRandomAddressSetAdvRandAddr"
+```
+
 ### Change the gateway's link behavior without a rebuild
 
 The gateway listens for a broadcast that only `adb shell` and the system can send (the
