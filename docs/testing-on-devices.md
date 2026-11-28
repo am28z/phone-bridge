@@ -122,6 +122,124 @@ again.
   message content.
 - Client: in Xcode, open **Debug › Attach to Process › PhoneBridge** and filter the console
   for `[PhoneBridge]`.
+- Client, without Xcode: the app keeps its last log lines in a file. Copy it with
+  `xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier io.github.am28z.phonebridge --source "Library/Application Support/PhoneBridge/log.txt" --destination iphone-log.txt`.
+  Times are UTC. `ble: disconnected (timeout)` is a lost link; `(gateway closed the link)`
+  is a link the gateway ended.
+
+## Test the Bluetooth link
+
+These tools measure the link itself. They exist because the link between the iPhone 13 and
+the Note 10+ times out up to once a minute (see "The Bluetooth link" in `docs/decisions.md`).
+
+### Count drops
+
+Record the gateway's log and the Bluetooth stack's disconnect lines:
+
+```bash
+adb -s RF8N60SYT4E logcat -b main -b system -v threadtime PhoneBridge:V bt_btm_sec:W '*:S'
+```
+
+A drop is a line with `Got uncommon disconnection reason:Connection Timeout`. The gateway
+logs `ble: central disconnected`, `ble: central connected` and `session: established` around
+it, and `ble: link interval ..., timeout ...` whenever the link's parameters change.
+
+### Change the gateway's link behavior without a rebuild
+
+The gateway listens for a broadcast that only `adb shell` and the system can send (the
+receiver demands the `DUMP` permission). Every value is optional:
+
+```bash
+adb -s RF8N60SYT4E shell am broadcast -a io.github.am28z.phonebridge.LINK_TEST -p io.github.am28z.phonebridge --ez linkParameters true --es parameters balanced --ez drop true
+```
+
+| Extra | Effect |
+|---|---|
+| `--ez linkParameters true` | Ask the iPhone for other link parameters after each connect. Off by default. |
+| `--es parameters balanced` | Which Android preset to ask for: `balanced` (the iPhone grants 45 ms), `high` (15 ms) or `low`. Each comes with a 5 s supervision timeout. |
+| `--ez advertise false` | Stop advertising, so the iPhone cannot connect. |
+| `--ez advertiseConnected false` | Stop advertising while a central is connected. |
+| `--ez drop true` | End the iPhone's link now, so that it reconnects under the new values. |
+| `--ez probe true` | Start the reverse-link probe (below). `--es probePriority high` and `--es probePhy 1m` change what it asks for. |
+
+The switches reset to their defaults when the gateway app restarts. In zsh, put the command
+in a function or type it in full: an unquoted variable that holds the whole command is not
+split into words.
+
+### Reverse the link
+
+The probe makes the iPhone a peripheral and the Note the central, to see whether a problem
+follows a phone or a role. It carries no app data.
+
+1. Unlock the iPhone and start the app with the probe on. It stays on for two hours:
+
+   ```bash
+   xcrun devicectl device process launch --device <udid> --terminate-existing -- io.github.am28z.phonebridge -phonebridge.linkProbe YES
+   ```
+
+2. Wait until the gateway logs `session: established`, then start the probe on the gateway
+   with `--ez probe true`. The gateway stops advertising, ends the iPhone's link and connects
+   back to the address the iPhone used.
+3. Read `probe:` lines in the gateway log. `probe: disconnected (status 0) after N s` is a
+   lost link. Status 133 means the iPhone's address changed; turn the probe off, set
+   `--ez advertise true`, wait for `session: established` and start the probe again.
+4. Stop with `--ez probe false --ez advertise true`.
+
+Add `-phonebridge.centralOff YES` to the launch arguments to keep the iPhone app's own
+central idle for that launch: no scan, no connection to the gateway and no pending
+connection. Use it to measure the iPhone with nothing but the probe running. Start the
+app normally afterwards: an idle central never reconnects by itself.
+
+Run these tests with the iPhone unlocked. `devicectl device process launch` cannot start an
+app on a locked iPhone, and `--terminate-existing` ends the running app before the launch
+is refused. iOS starts the app again by itself only for a Bluetooth event on a connection
+the app still has or is waiting for. With an idle central there is none, and the app stays
+closed until someone opens it.
+
+### Connect from the Mac
+
+`tools/link-test-mac` holds links from the Mac to the gateway and to the iPhone's probe and
+logs every connect and disconnect. A third device shows which phone a problem follows.
+
+```bash
+tools/link-test-mac/build.sh
+```
+
+```bash
+open -n "tools/link-test-mac/build/Phone Bridge Link Test.app" --args 900 /tmp/link-test.log both
+```
+
+The arguments are the run time in seconds, the log file, and `both`, `note`, `iphone` or
+`scan`. macOS asks for Bluetooth permission the first time each build runs. The Mac's own
+Bluetooth service logs why each link ended and its last 30 connection events:
+
+```bash
+/usr/bin/log show --last 10m --predicate 'process == "bluetoothd"' --style compact | grep -A1 "Disconnect OI_HCI_LM_HANDLE"
+```
+
+### Test the gateway without an iPhone
+
+`tools/gateway-test-client` is a headless client that speaks the real protocol over the
+development TCP link of a debug gateway build. With an Android emulator started with
+`-no-audio`, it tests call and SMS handling without a sound and without a real SIM:
+
+```bash
+adb -s emulator-5554 forward tcp:47800 tcp:47800
+```
+
+```bash
+adb -s emulator-5554 shell am broadcast -a io.github.am28z.phonebridge.LINK_TEST -p io.github.am28z.phonebridge --ez beginPairing true
+```
+
+```bash
+swift build -c release --package-path tools/gateway-test-client
+```
+
+The second command opens pairing on a debug build; the pairing link then appears in
+`adb logcat -s PhoneBridge` as `pairing-uri`. Feed the client commands on standard input
+(`pair <link>`, `connect`, `disconnect`, `sms`, `dial`, `answer`, `reject`, `end`; the file
+header lists them all) and drive the emulator's phone with `adb emu gsm call <number>`,
+`adb emu gsm cancel <number>` and `adb emu sms send <number> <text>`.
 
 ## Test without phones
 
