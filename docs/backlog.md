@@ -15,9 +15,13 @@ Requests and ideas captured during development, in priority order within each gr
 
 ## Bluetooth link (from the 2026-11-28 investigation)
 
+- Log the link's signal strength on the gateway, so that a timeout at a weak signal can be
+  told from one at a strong signal. Then carry the phones for a while, as on the morning of
+  2026-11-28, when losses came in bursts while the phones were off the desk (see "What the
+  tests showed" in `docs/decisions.md`).
 - On the iPhone, try one change at a time for 15 minutes each, while the phone is in use,
   and count drops in the gateway log: restart the iPhone, Wi-Fi off, AirDrop and Handoff
-  off, unplugged from the Mac and in another room.
+  off, other Bluetooth accessories off, unplugged from the Mac and in another room.
 - Compare the 720 ms and 5 s supervision timeouts over a few hours of normal use with the
   gateway's `linkParameters` switch. One night gave too few drops in the quiet hours to
   settle it.

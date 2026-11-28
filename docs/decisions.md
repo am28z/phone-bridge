@@ -164,6 +164,33 @@ tools.
   row, each new link dying within a second or two. The longest lasted 8.4 s. It ran on a
   build that forgot the remembered PSMs in a burst (see the decisions below). The build
   that keeps them has not met a burst yet.
+- The losses are per link, not a blackout of the iPhone's radio. For five minutes that
+  night the iPhone held two links at once: one to the Note with a 5 s supervision timeout
+  and one from the Mac with 720 ms. The link to the Note went silent for 5 s seven times,
+  each time inside a Mac session that stayed up. This was measured only while the iPhone
+  held both links, and it does not show which end of the silent link went quiet.
+- New links are not more fragile than old ones. Of 126 timeouts on 2026-11-28, 31 came
+  within 5 s of connecting, where a constant risk gives 10. But of 22 links made on
+  purpose, by ending the link from the gateway every 25 s, one died within 5 s, and in a
+  quiet hour the night before none of ten did. The losses cluster in time, and a cluster
+  takes several links in a row.
+- Locking, unlocking and using the iPhone do not provoke the losses. In that morning's log
+  a timeout came within 10 s of the iPhone locking 8 times of 15, which looked like a
+  cause. Tested on purpose the same day, with both phones on a desk, it was not one: three
+  timeouts in five minutes with the iPhone locked and untouched, two with the iPhone
+  unlocked and locked nine times, and two with the iPhone in active use. The morning's
+  locks fell in the minutes in which the phones were being carried, when timeouts were
+  frequent anyway.
+- On a desk the losses come at a strong, steady signal. With the gateway reading the signal
+  once a second (`--ez signal true`), the link was lost twice in eight minutes, at -44 and
+  -49 dBm, while the median over those minutes was -43 dBm. Single reads far below the
+  median, down to -98 dBm, turn up in about a quarter of the ten-second windows. What they
+  are is not known.
+- What makes the bad minutes is still open. They came while the phones were off the desk,
+  and the signal strength was not logged then.
+- Two things do not explain the losses. The app's own traffic does not: in a burst, each
+  loss came 6 to 11 s after the connect, with nothing sent in between. The gateway's status
+  message, sent every 60 s, does not either: the timeouts are not locked to its clock.
 
 | Changed | Result |
 |---|---|
@@ -209,8 +236,8 @@ receiving at full signal strength, with no answer from Apple
   reconnecting, while GATT discovery runs beside it. The session is back about 1.2 s after
   the timeout, down from 2.5 s.
 - The remembered PSMs belong to the gateway, not to one peripheral. The Note changes its
-  advertising address every 15 minutes, and iOS then reports the gateway as a new
-  peripheral. The first version kept the PSMs per peripheral, so the first drop after each
+  advertising address about every 15 minutes (899 s seven times in a row, 10.5 minutes
+  once), and iOS then reports the gateway as a new peripheral. The first version kept the PSMs per peripheral, so the first drop after each
   address change, at most four an hour, went through full discovery and took 2.6 to 3.0 s
   (three of three on 2026-11-28). With the PSMs kept per gateway the same case took 1.3 to
   1.8 s (three of three). The control channel can now open before the gateway ID is read.
@@ -245,16 +272,23 @@ receiving at full signal strength, with no answer from Apple
 - On the phones: the reconnect time and the default link parameters. The morning after, the
   builds from that night ran together for the first time: four drops in seven minutes came
   back after 2.6, 1.2, 1.2 and 1.8 s, and the first of them followed an address change.
-- Not checked: the CallKit paths on a real iPhone (a repeated ringing call, a call that
-  ended during a drop) and the audio recorder's 3 s grace. They need a real call, and the
-  tests ran at night without sound.
+- A real call on the phones, 2026-11-28 12:06, 25 s long and answered on the iPhone. The
+  link dropped while the call rang. The gateway repeated the ringing call after the
+  reconnect, and CallKit kept showing one call. Answering from the iPhone worked. The link
+  dropped again 1.4 s after the call became active: the iPhone sent the answer again and
+  the gateway's recorder kept running. The iPhone's counters show about 1 s of silence
+  around that drop and none in the 15 s after it. What the owner heard is not recorded,
+  and the test tone was on.
+- Not checked: a call that ends during a drop, on a real iPhone.
 - On the phones, 2026-11-28, PSMs remembered per gateway: the first outage after an address
   change used the remembered PSM three times of three (1.8, 1.3 and 1.5 s), and once more
   with the final build after a forced address change (1.4 s). After a restart of the
   gateway app the iPhone's open with the old PSM failed (`Unknown error`), discovery read
   the new PSM on the same link, and the session was up 2.8 s after the link loss.
-- Not checked: the rule that keeps a remembered PSM through a burst of losses. No burst
-  came while the final build was watched.
+- With the final build, 12 natural drops in 14 minutes all came back through the remembered
+  PSM (median 1.2 s, longest 1.8 s), one of them after a natural address change (1.5 s).
+  Once a link died before discovery had confirmed the PSM, and the next link still used
+  it. A burst of several losses in a row has not come yet.
 
 ### Scaffolding to remove when the investigation ends
 

@@ -32,7 +32,7 @@ The client connects, reads the gateway ID and disconnects if it is not the paire
 
 A client that has read the PSMs from the paired gateway before MAY open the control channel as soon as it connects, while it reads the gateway ID. This saves the time that GATT discovery takes after a link drop. The gateway ID is not a secret and proves nothing. It only spares the client a handshake with someone else's gateway. The handshake is what authenticates the gateway. If the remembered PSM is no longer valid, the open fails and the client reads the current PSM.
 
-The gateway's advertising address changes over time: the Note 10+ (Android 12) picks a new one every 15 minutes. A client cannot recognise the gateway by its address, or by an identifier that the client's platform derives from the address. It scans for the service UUID again.
+The gateway's advertising address changes over time: the Note 10+ (Android 12) picks a new one about every 15 minutes. A client cannot recognise the gateway by its address, or by an identifier that the client's platform derives from the address. It scans for the service UUID again.
 
 The wake characteristic exists because iOS wakes a suspended app for a GATT notification but not for data on an L2CAP channel. The byte carries no meaning. A client that is woken reads the control channel as usual.
 
