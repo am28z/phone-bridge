@@ -27,6 +27,8 @@ final class CallManager: NSObject, CXProviderDelegate {
   private var callIdByUuid: [UUID: String] = [:]
   private var answered: Set<UUID> = []
   private var outgoing: Set<UUID> = []
+  /// Outgoing calls already reported to CallKit as connected.
+  private var connected: Set<UUID> = []
   /// Outgoing calls waiting for the gateway's call ID, oldest first.
   private var pendingDials: [UUID] = []
 
@@ -100,6 +102,8 @@ final class CallManager: NSObject, CXProviderDelegate {
   /// `name` is shown only when the number is not in the iPhone's Contacts; iOS prefers the
   /// contact card (name and photo) when it finds one for the handle.
   func reportIncoming(callId: String, number: String, name: String? = nil) {
+    // The gateway repeats a ringing call when the link comes back after a drop.
+    guard uuidByCallId[callId] == nil else { return }
     let uuid = UUID()
     uuidByCallId[callId] = uuid
     callIdByUuid[uuid] = callId
@@ -133,7 +137,8 @@ final class CallManager: NSObject, CXProviderDelegate {
 
   func stateChanged(callId: String, active: Bool, ended: Bool, remoteEnded: Bool, answeredElsewhere: Bool, declinedElsewhere: Bool) {
     guard let uuid = uuidByCallId[callId] else { return }
-    if active, outgoing.contains(uuid) {
+    // The gateway repeats "active" after every reconnect; report the connection once.
+    if active, outgoing.contains(uuid), connected.insert(uuid).inserted {
       provider.reportOutgoingCall(with: uuid, connectedAt: Date())
     }
     if active, current?.uuid == uuid, current?.state != "active", outgoing.contains(uuid) || answered.contains(uuid) {
@@ -161,7 +166,7 @@ final class CallManager: NSObject, CXProviderDelegate {
   func endAll() {
     for uuid in callIdByUuid.keys { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
     for uuid in pendingDials { provider.reportCall(with: uuid, endedAt: Date(), reason: .failed) }
-    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
+    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); connected.removeAll(); pendingDials.removeAll()
     current = nil
   }
 
@@ -214,7 +219,7 @@ final class CallManager: NSObject, CXProviderDelegate {
 
   func providerDidReset(_ provider: CXProvider) {
     current = nil
-    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); pendingDials.removeAll()
+    uuidByCallId.removeAll(); callIdByUuid.removeAll(); answered.removeAll(); outgoing.removeAll(); connected.removeAll(); pendingDials.removeAll()
   }
 
   func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
@@ -280,6 +285,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     if let callId = callIdByUuid.removeValue(forKey: uuid) { uuidByCallId.removeValue(forKey: callId) }
     answered.remove(uuid)
     outgoing.remove(uuid)
+    connected.remove(uuid)
     pendingDials.removeAll { $0 == uuid }
   }
 }
