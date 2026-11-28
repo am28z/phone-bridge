@@ -62,3 +62,9 @@ credentials.json
 modules/*/android/build/
 modules/*/android/.gradle/
 modules/*/android/.cxx/
+
+# Output of the small tools under tools/
+tools/*/build/
+tools/*/.build/
+# The headless test client's saved pairing, which holds a private key
+gateway-test-client.json
